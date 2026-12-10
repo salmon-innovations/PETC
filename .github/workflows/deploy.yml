@@ -3,6 +3,8 @@ name: Deploy PETC
 on:
   push:
     branches: [release, main]
+  pull_request:
+    branches: [release, main]
   workflow_dispatch:
 
 permissions:
@@ -10,7 +12,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: deploy-${{ github.ref_name }}
+  group: deploy-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -51,6 +53,7 @@ jobs:
           python -m pytest desktop/tests
 
   deploy:
+    if: github.event_name != 'pull_request' && (github.ref_name == 'main' || github.ref_name == 'release')
     needs: test
     runs-on: ubuntu-latest
     environment: ${{ github.ref_name == 'main' && 'PROD' || 'UAT' }}
@@ -66,6 +69,14 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
       - uses: docker/setup-buildx-action@v3
 
+      - name: Check deployment buckets
+        env:
+          FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}
+          RELEASES_BUCKET: ${{ vars.RELEASES_BUCKET }}
+        run: |
+          test -n "$FRONTEND_BUCKET" || { echo 'FRONTEND_BUCKET is required'; exit 1; }
+          test -n "$RELEASES_BUCKET" || { echo 'RELEASES_BUCKET is required'; exit 1; }
+
       - name: Build and push immutable backend image
         id: image
         shell: bash
@@ -74,7 +85,8 @@ jobs:
           REGISTRY="$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
           IMAGE="$REGISTRY/${{ vars.ECR_REPOSITORY }}:${GITHUB_SHA}"
           aws ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRY"
-          if ! aws ecr describe-images --repository-name "${{ vars.ECR_REPOSITORY }}" --image-ids "imageTag=$GITHUB_SHA" >/dev/null 2>&1; then
+          EXISTING_IMAGE=$(aws ecr batch-get-image --repository-name "${{ vars.ECR_REPOSITORY }}" --image-ids "imageTag=$GITHUB_SHA" --query 'images[0].imageId.imageDigest' --output text)
+          if [ "$EXISTING_IMAGE" = "None" ]; then
             docker buildx build --platform linux/arm64 --tag "$IMAGE" --push cloud
           fi
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
@@ -102,6 +114,7 @@ jobs:
           aws ecs describe-task-definition --task-definition "${{ vars.ECS_TASK_FAMILY }}" --query taskDefinition > task-definition.json
           jq --arg image "$IMAGE" '
             .containerDefinitions[0].image = $image
+            | (.containerDefinitions[0].environment[]? | select(.name == "LTMS_MODE" and .value == "qa_disabled") | .value) = "mock"
             | del(.taskDefinitionArn,.revision,.status,.requiresAttributes,.compatibilities,.registeredAt,.registeredBy)
           ' task-definition.json > task-definition-new.json
           TASK_DEFINITION_ARN=$(aws ecs register-task-definition --cli-input-json file://task-definition-new.json --query 'taskDefinition.taskDefinitionArn' --output text)
@@ -111,6 +124,8 @@ jobs:
             --task-definition "$TASK_DEFINITION_ARN" \
             --desired-count "$DESIRED_COUNT" >/dev/null
           aws ecs wait services-stable --cluster "${{ vars.ECS_CLUSTER }}" --services "${{ vars.ECS_SERVICE }}"
+          ACTIVE_TASK_DEFINITION=$(aws ecs describe-services --cluster "${{ vars.ECS_CLUSTER }}" --services "${{ vars.ECS_SERVICE }}" --query 'services[0].taskDefinition' --output text)
+          test "$ACTIVE_TASK_DEFINITION" = "$TASK_DEFINITION_ARN"
 
       - uses: actions/setup-node@v4
         with:
@@ -155,15 +170,49 @@ jobs:
         run: |
           python -m pip install -e "desktop"
           python -m pip install pyinstaller==6.10.0
+          python desktop/tools/create_windows_icon.py
           Push-Location desktop/sidecar
           pyinstaller ../installer/petc_sidecar.spec --distpath dist --workpath build/pyinstaller --noconfirm
           $env:PETC_PROFILE = "dev"
           $env:PETC_GOV_MOCK = "true"
-          $env:PETC_DATA_DIR = "$env:RUNNER_TEMP\petc-sidecar-smoke"
-          $sidecar = Start-Process -FilePath "dist/petc/petc.exe" -PassThru
-          Start-Sleep -Seconds 8
-          Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8765/health
-          Stop-Process -Id $sidecar.Id -Force
+          $smokeDir = Join-Path $env:RUNNER_TEMP "petc-sidecar-smoke"
+          New-Item -ItemType Directory -Path $smokeDir -Force | Out-Null
+          $env:PETC_DATA_DIR = Join-Path $smokeDir "data"
+          @(
+            "petc.profile=dev"
+            "petc.cloud.url=http://127.0.0.1:8080"
+            "petc.cloud.key=ci-test-key"
+            "petc.expected.center=ci-center"
+            "petc.expected.lane=1"
+          ) | Set-Content -Path (Join-Path $smokeDir "petc.properties") -Encoding utf8
+          $stdout = Join-Path $smokeDir "sidecar.stdout.log"
+          $stderr = Join-Path $smokeDir "sidecar.stderr.log"
+          $sidecarExe = (Resolve-Path "dist/petc/petc.exe").Path
+          $sidecar = Start-Process -FilePath $sidecarExe -WorkingDirectory $smokeDir -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          try {
+            $healthy = $false
+            $deadline = (Get-Date).AddSeconds(60)
+            while ((Get-Date) -lt $deadline) {
+              if ($sidecar.HasExited) { throw "Packaged Windows sidecar exited with code $($sidecar.ExitCode)" }
+              try {
+                $response = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8765/health -TimeoutSec 2 -ErrorAction Stop
+                if ($response.StatusCode -eq 200) { $healthy = $true; break }
+              } catch {
+                Start-Sleep -Seconds 2
+              }
+            }
+            if (-not $healthy) { throw "Packaged Windows sidecar did not become healthy within 60 seconds" }
+          } catch {
+            if (-not $sidecar.HasExited) { Stop-Process -Id $sidecar.Id -Force }
+            $sidecar.WaitForExit()
+            Write-Host "Sidecar stdout:"
+            if (Test-Path $stdout) { Get-Content $stdout }
+            Write-Host "Sidecar stderr:"
+            if (Test-Path $stderr) { Get-Content $stderr }
+            throw
+          } finally {
+            if (-not $sidecar.HasExited) { Stop-Process -Id $sidecar.Id -Force }
+          }
           Pop-Location
           Push-Location desktop/renderer
           npm ci

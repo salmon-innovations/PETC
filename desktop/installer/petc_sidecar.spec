@@ -3,9 +3,14 @@
 # Output: sidecar/dist/petc  (directory bundle, not one-file, for faster cold start)
 
 from pathlib import Path
+import sys
+
+from PyInstaller.utils.hooks import collect_data_files
 
 block_cipher = None
-sidecar_dir = Path(SPECPATH).parent / 'sidecar'
+# SPECPATH is the desktop/installer directory because this spec lives there.
+desktop_dir = Path(SPECPATH).resolve().parent
+sidecar_dir = desktop_dir / 'sidecar'
 
 a = Analysis(
     [str(sidecar_dir / 'launcher.py')],
@@ -13,7 +18,7 @@ a = Analysis(
     binaries=[],
     datas=[
         (str(sidecar_dir / 'petc'), 'petc'),
-    ],
+    ] + (collect_data_files('tzdata') if sys.platform == 'win32' else []),
     hiddenimports=[
         'uvicorn.logging',
         'uvicorn.loops',
@@ -61,7 +66,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=None,
+    icon=str(desktop_dir / 'build' / 'PETC.ico') if sys.platform == 'win32' else None,
 )
 
 # Directory bundle — electron main.ts reads resources/petc-sidecar/petc (or petc.exe on Windows)

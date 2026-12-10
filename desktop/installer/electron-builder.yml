@@ -11,7 +11,7 @@ artifactName: "${productName}-${version}-${os}-${arch}.${ext}"
 files:
   - package.json
   - from: renderer/dist
-    to: .
+    to: electron/renderer
     filter:
       - "**/*"
   - from: electron/dist
@@ -19,13 +19,18 @@ files:
     filter:
       - "main.js"
       - "preload.js"
+      - "commissioning.js"
 
 # PyInstaller-frozen sidecar binary (built separately before electron-builder)
 extraResources:
+  - from: ../SoftwareIcon/PETC.png
+    to: PETC.png
   - from: sidecar/dist/petc
     to: petc-sidecar
     filter:
       - "**/*"
+
+# Entry point is declared in desktop/package.json (electron/dist/main.js).
 
 asar: true
 
@@ -34,8 +39,7 @@ mac:
     - dmg
     - zip
   category: public.app-category.productivity
-  identity: null
-  hardenedRuntime: false
+  hardenedRuntime: true
   gatekeeperAssess: false
 
 dmg:
@@ -48,16 +52,25 @@ dmg:
       path: /Applications
 
 win:
+  icon: build/PETC.ico
   target:
     - target: nsis
       arch: [x64]
 
 nsis:
   oneClick: false
+  # Commissioning writes petc.properties beside PETC Desktop.exe.  A
+  # per-machine installation therefore obtains administrator approval during
+  # install; upgrades leave this non-packaged file in place.
+  perMachine: true
+  allowElevation: true
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: PETC Desktop
+  include: installer/commissioning.nsh
+  installerIcon: build/PETC.ico
+  uninstallerIcon: build/PETC.ico
 
 publish:
   provider: generic

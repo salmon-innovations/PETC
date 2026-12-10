@@ -7,11 +7,20 @@ import LicensesPage from "./pages/licensing/LicensesPage";
 import OperationsDashboard from "./pages/dashboard/OperationsDashboard";
 import SubmissionsPage from "./pages/submissions/SubmissionsPage";
 import SettingsPage from "./pages/settings/SettingsPage";
+import BackendUnavailableDialog from "./components/BackendUnavailableDialog";
+import InvoiceDetailPage from "./pages/centers/InvoiceDetailPage";
 import { useAuthStore } from "./store/authStore";
+import { isBackendUnavailableError } from "./store/backendAvailabilityStore";
 import clsx from "clsx";
 
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: 1, staleTime: 30_000 } },
+  defaultOptions: {
+    queries: {
+      retry: (failureCount, error) =>
+        !isBackendUnavailableError(error) && failureCount < 1,
+      staleTime: 30_000,
+    },
+  },
 });
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
@@ -81,6 +90,7 @@ function Protected({ children }: { children: React.ReactNode }) {
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
+      <BackendUnavailableDialog />
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
@@ -88,6 +98,7 @@ export default function App() {
           <Route path="/submissions" element={<Protected><SubmissionsPage /></Protected>} />
           <Route path="/centers" element={<Protected><CentersPage /></Protected>} />
           <Route path="/centers/:tenantId" element={<Protected><CenterDetailPage /></Protected>} />
+          <Route path="/centers/:tenantId/invoices/:invoiceId" element={<Protected><InvoiceDetailPage /></Protected>} />
           <Route path="/licenses" element={<Protected><LicensesPage /></Protected>} />
           <Route path="/settings" element={<Protected><SettingsPage /></Protected>} />
           {/* /analytics was the old landing page. Its endpoints were never
