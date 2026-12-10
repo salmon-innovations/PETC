@@ -526,7 +526,7 @@ public class SubmissionService {
         jdbc.update("""
                 UPDATE submission_attempts a
                    SET state = ?,
-                       ltms_error_message = COALESCE(?, ltms_error_message),
+                       ltms_error_message = COALESCE(?, a.ltms_error_message),
                        finished_at = now()
                   FROM submissions s
                  WHERE s.id = a.submission_id
