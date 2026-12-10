@@ -1029,7 +1029,7 @@ def stop_analyzer(
         return {"status": "stopped", "message": "Analyzer hardware stopped"}
     except Exception as exc:
         logger.warning("Error stopping analyzer hardware: %s", exc)
-        return {"status": "error", "message": str(exc)}
+        return {"status": "error", "message": "The analyzer could not be stopped. Check the hardware connection."}
 
 
 @app.get("/api/v1/photos/{photo_id}")
@@ -1061,7 +1061,7 @@ async def upload_test_photo(
     to disk + the cloud queue. Replaces the sidecar-owned OpenCV capture path."""
     from ..db.session import SessionLocal
     from ..db.models import EmissionTest, TestPhoto
-    from ..submissions.evidence import MAX_IRDS_IMAGE_BYTES, irds_evidence_path
+    from ..submissions.evidence import MAX_IRDS_IMAGE_BYTES, irds_evidence_path, test_photo_directory
     from datetime import datetime, timezone
 
     data = await file.read()
@@ -1086,11 +1086,14 @@ async def upload_test_photo(
         if test is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"Test {test_id} not found")
 
-        data_dir = Path(os.environ.get("PETC_DATA_DIR", "."))
-        photo_dir = data_dir / "photos" / test_id
+        try:
+            photo_dir = test_photo_directory(test.id)
+            evidence_path = irds_evidence_path(test.id) if evidence_data is not None else None
+        except ValueError as exc:
+            logger.warning("Invalid test photo storage path: %s", exc)
+            raise HTTPException(status.HTTP_409_CONFLICT, "Test photo storage path is invalid") from exc
         photo_dir.mkdir(parents=True, exist_ok=True)
-        if evidence_data is not None:
-            evidence_path = irds_evidence_path(test_id)
+        if evidence_data is not None and evidence_path is not None:
             temporary_path = photo_dir / f".{photo_id}.irds.tmp"
             temporary_path.write_bytes(evidence_data)
             temporary_path.chmod(0o600)
