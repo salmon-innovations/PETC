@@ -25,6 +25,14 @@ Cloud backend, official submission path
 
 The desktop SQLite database is the source of truth at the center, but production CEC generation and printing are blocked until the cloud submission is accepted and required photos are uploaded. Local/mock submission is available only under the `dev` and `accreditation-demo` profiles and is labeled non-official.
 
+## Production LTMS and IRDS upload
+
+The cloud submits a CEC to LTMS, then queues the accepted record for a direct MySQL insert into IRDS. The private IRDS image is one JPEG containing four verification views; the emission admin and client see only the normal photo. IRDS uploads run from the cloud through the production NAT. The MySQL credential is read from AWS Secrets Manager, never from the desktop or this repository.
+
+For the Marilao pilot, the operator selected a 14-digit CEC format (year, five-digit PETC code, separator `0`, four-digit OR sequence). The IRDS mapping uses `itkey=906`, `authentication_no=906`, LTMS acceptance time for `date_time_validated`, `hc=0` and `co=0` for diesel, and `opacity=0` for gasoline. For the Cartesykj MQY-200, the six-run average K is carried in `opacity_pct` and sent as IRDS opacity. The physical Windows system-drive serial supplies `hddserial`; a missing serial or evidence image prevents live filing. Nullable fields without a verified source remain NULL.
+
+IRDS has a separate outbox state. A missing or invalid record requires action; an uncertain MySQL write requires manual reconciliation before any replay. Live LTMS and IRDS gates default off. Current production infrastructure values must be checked against the running ECS service before enabling them; see [infra/README.md](infra/README.md).
+
 ## Project Layout
 
 ```text

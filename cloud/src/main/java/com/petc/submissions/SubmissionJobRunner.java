@@ -9,9 +9,13 @@ import com.petc.billing.BillingMode;
 import com.petc.settings.PlatformSettingsService;
 import com.petc.wallet.WalletService;
 import com.petc.ltms.LtmsOutcome;
+import com.petc.ltms.LtmsCenterNotEnabledException;
 import com.petc.ltms.LtmsRemoteException;
 import com.petc.ltms.LtmsSubmissionGateway;
 import com.petc.ltms.config.LtmsSafetyGuard;
+import com.petc.ltms.config.LtmsCenterConfigRepository;
+import com.petc.irds.IrdsWriter;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,6 +47,9 @@ public class SubmissionJobRunner {
     private final WalletService wallet;
     private final LtmsSubmissionGateway ltmsGateway;
     private final LtmsSafetyGuard ltmsSafety;
+    private final LtmsCenterConfigRepository centerConfigs;
+    private final IrdsSubmissionPreparation irdsPreparation;
+    private final ObjectProvider<IrdsWriter> irdsWriter;
 
     @Autowired
     public SubmissionJobRunner(
@@ -52,7 +59,10 @@ public class SubmissionJobRunner {
             PlatformSettingsService settings,
             WalletService wallet,
             LtmsSubmissionGateway ltmsGateway,
-            LtmsSafetyGuard ltmsSafety
+            LtmsSafetyGuard ltmsSafety,
+            LtmsCenterConfigRepository centerConfigs,
+            IrdsSubmissionPreparation irdsPreparation,
+            ObjectProvider<IrdsWriter> irdsWriter
     ) {
         this.service = service;
         this.govClient = govClient;
@@ -61,6 +71,17 @@ public class SubmissionJobRunner {
         this.wallet = wallet;
         this.ltmsGateway = ltmsGateway;
         this.ltmsSafety = ltmsSafety;
+        this.centerConfigs = centerConfigs;
+        this.irdsPreparation = irdsPreparation;
+        this.irdsWriter = irdsWriter;
+    }
+
+    SubmissionJobRunner(SubmissionService service, GovRegistryClient govClient, ObjectMapper mapper,
+                        PlatformSettingsService settings, WalletService wallet,
+                        LtmsSubmissionGateway ltmsGateway, LtmsSafetyGuard ltmsSafety,
+                        LtmsCenterConfigRepository centerConfigs) {
+        this(service, govClient, mapper, settings, wallet, ltmsGateway, ltmsSafety,
+                centerConfigs, null, null);
     }
 
     /** Test/legacy constructor keeps fixture tests on the non-network adapter. */
@@ -71,7 +92,7 @@ public class SubmissionJobRunner {
             PlatformSettingsService settings,
             WalletService wallet
     ) {
-        this(service, govClient, mapper, settings, wallet, null, null);
+        this(service, govClient, mapper, settings, wallet, null, null, null);
     }
 
     /**
@@ -90,10 +111,24 @@ public class SubmissionJobRunner {
         if (expired > 0) {
             log.warn("Moved {} expired submission claim(s) to reconciliation", expired);
         }
+        // Read-only commissioning must leave the queue untouched, not accept it
+        // through the legacy (potentially mock) adapter.
+        if (ltmsSafety != null && ltmsSafety.productionModeSelected()
+                && !ltmsSafety.uploadCallsPermitted()) return;
+        if (irdsPreparation != null && ltmsSafety != null && ltmsSafety.uploadCallsPermitted()
+                && irdsWriter.getIfAvailable() == null) return;
         List<SubmissionService.PendingSubmission> batch = service.claimPending(BATCH_SIZE);
         Map<String, Long> projected = new HashMap<>();
 
         for (var sub : batch) {
+            if (ltmsSafety != null && ltmsSafety.uploadCallsPermitted()
+                    && centerConfigs.findEnabledFor(sub.tenantId(), sub.centerId()).isEmpty()) {
+                // No outbound call was made. Preserve the quota reservation and
+                // require onboarding action instead of requesting reconciliation.
+                service.markLtmsRejected(sub.id(), "AUTH_BLOCKED", null,
+                        "LTMS is not enabled for this center or its account is blocked", null, "[]");
+                continue;
+            }
             long charge = sub.chargeSnapshotCentavos();
             Long remainingBefore = null;
             // Rows the grace sweep already released bypass the wallet entirely.
@@ -124,6 +159,7 @@ public class SubmissionJobRunner {
 
     private boolean processLtms(SubmissionService.PendingSubmission sub, long chargeCentavos) {
         try {
+            if (irdsPreparation != null) irdsPreparation.preflight(sub);
             LtmsSubmissionGateway.Result result = ltmsGateway.upload(
                     sub.id(), sub.tenantId(), sub.centerId(), sub.payloadJson());
             if (result.accepted()) {
@@ -135,6 +171,10 @@ public class SubmissionJobRunner {
             service.markLtmsRejected(
                     sub.id(), result.evaluationOrState(), result.errorCode(),
                     result.errorMessage(), result.inboxId(), result.reasonsJson());
+            return false;
+        } catch (LtmsCenterNotEnabledException notEnabled) {
+            service.markLtmsRejected(sub.id(), "AUTH_BLOCKED", null,
+                    notEnabled.getMessage(), null, "[]");
             return false;
         } catch (IllegalArgumentException validation) {
             service.markLtmsRejected(sub.id(), "ACTION_REQUIRED", null,

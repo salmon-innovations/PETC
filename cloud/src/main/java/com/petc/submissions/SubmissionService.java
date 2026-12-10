@@ -7,6 +7,7 @@ import com.petc.lanes.LaneQuotaService;
 import com.petc.lanes.LateSubmissionException;
 import com.petc.billing.BillingMode;
 import com.petc.billing.BillingService;
+import com.petc.irds.outbox.IrdsOutboxRepository;
 import com.petc.wallet.WalletService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
@@ -39,6 +40,7 @@ public class SubmissionService {
     private final AuditService audit;
     private final LaneQuotaService quota;
     private final BillingService billing;
+    private final IrdsOutboxRepository irdsOutbox;
 
     @Autowired
     public SubmissionService(
@@ -47,7 +49,8 @@ public class SubmissionService {
             WalletService wallet,
             AuditService audit,
             LaneQuotaService quota,
-            BillingService billing
+            BillingService billing,
+            IrdsOutboxRepository irdsOutbox
     ) {
         this.jdbc = jdbc;
         this.mapper = mapper;
@@ -55,6 +58,12 @@ public class SubmissionService {
         this.audit = audit;
         this.quota = quota;
         this.billing = billing;
+        this.irdsOutbox = irdsOutbox;
+    }
+
+    SubmissionService(JdbcTemplate jdbc, ObjectMapper mapper, WalletService wallet, AuditService audit,
+                      LaneQuotaService quota, BillingService billing) {
+        this(jdbc, mapper, wallet, audit, quota, billing, null);
     }
 
     /** Compatibility constructors retained for focused release-era unit tests. */
@@ -329,6 +338,7 @@ public class SubmissionService {
         completeAttempt(submissionId, state, null);
         if (quota != null) quota.consume(submissionId, tenantId);
         recordAcceptanceAccounting(tenantId, submissionId, seq, chargeCentavos);
+        if (irdsOutbox != null) irdsOutbox.enqueue(submissionId, seq);
         log.info("Submission {} accepted by LTMS state={} inbox={}", submissionId, state,
                 com.petc.ltms.LtmsRedactor.identifier(inboxId));
     }

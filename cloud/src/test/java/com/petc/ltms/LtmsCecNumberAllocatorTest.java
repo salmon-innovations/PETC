@@ -15,23 +15,23 @@ class LtmsCecNumberAllocatorTest {
     void springSelectsTheConfiguredConstructor() {
         new ApplicationContextRunner()
                 .withBean(JdbcTemplate.class, () -> mock(JdbcTemplate.class))
-                .withPropertyValues("petc.ltms.cec-or-number-width=6")
+                .withPropertyValues("petc.ltms.cec-or-number-width=4")
                 .withUserConfiguration(LtmsCecNumberAllocator.class)
                 .run(context -> assertThat(context).hasSingleBean(LtmsCecNumberAllocator.class));
     }
     @Test
-    void formatsCurrentYearFiveDigitPetcCodeSeparatorAndSixDigitSequence() {
-        var allocation = LtmsCecNumberAllocator.format(2026, "3012", 42, 6);
+    void formatsCurrentYearFiveDigitPetcCodeSeparatorAndFourDigitSequence() {
+        var allocation = LtmsCecNumberAllocator.format(2026, "3012", 42, 4);
 
-        assertThat(allocation.cecNumber()).isEqualTo("2026030120000042");
-        assertThat(allocation.orNumber()).isEqualTo("000042");
+        assertThat(allocation.cecNumber()).isEqualTo("20260301200042");
+        assertThat(allocation.orNumber()).isEqualTo("0042");
     }
 
     @Test
     void rejectsUnknownPetcCodesAndExhaustedSequences() {
         assertThatIllegalArgumentException()
-                .isThrownBy(() -> LtmsCecNumberAllocator.format(2026, "PETC", 1, 6));
+                .isThrownBy(() -> LtmsCecNumberAllocator.format(2026, "PETC", 1, 4));
         assertThatIllegalStateException()
-                .isThrownBy(() -> LtmsCecNumberAllocator.format(2026, "12345", 1_000_000, 6));
+                .isThrownBy(() -> LtmsCecNumberAllocator.format(2026, "12345", 10_000, 4));
     }
 }

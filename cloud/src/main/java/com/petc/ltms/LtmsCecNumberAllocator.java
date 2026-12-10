@@ -1,6 +1,5 @@
 package com.petc.ltms;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -24,14 +23,14 @@ public class LtmsCecNumberAllocator {
     @Autowired
     public LtmsCecNumberAllocator(
             JdbcTemplate jdbc,
-            @Value("${petc.ltms.cec-or-number-width:6}") int orNumberWidth
+            @Value("${petc.ltms.cec-or-number-width:4}") int orNumberWidth
     ) {
         this(jdbc, Clock.systemUTC(), orNumberWidth);
     }
 
     LtmsCecNumberAllocator(JdbcTemplate jdbc, Clock clock, int orNumberWidth) {
-        if (orNumberWidth < 1 || orNumberWidth > 12) {
-            throw new IllegalArgumentException("petc.ltms.cec-or-number-width must be between 1 and 12");
+        if (orNumberWidth != 4) {
+            throw new IllegalArgumentException("petc.ltms.cec-or-number-width must be 4 for the approved 14-character CEC");
         }
         this.jdbc = jdbc;
         this.clock = clock;
@@ -85,6 +84,7 @@ public class LtmsCecNumberAllocator {
 
     static Allocation format(int year, String petcCode, long sequence, int width) {
         if (year < 2000 || year > 9999) throw new IllegalArgumentException("CEC year is invalid");
+        if (width != 4) throw new IllegalArgumentException("LTMS CEC requires a four-digit OR sequence");
         String normalizedCode = petcCode == null ? "" : petcCode.trim();
         if (!normalizedCode.matches("\\d{1,5}")) {
             throw new IllegalArgumentException("LTMS PETC code must contain one to five digits");

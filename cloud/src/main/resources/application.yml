@@ -71,8 +71,8 @@ petc:
     read-timeout: ${LTMS_READ_TIMEOUT:15s}
     total-timeout: ${LTMS_TOTAL_TIMEOUT:20s}
     # CEC = Philippine year + five-digit PETC code + 0 + per-center OR sequence.
-    # Keep the sequence width configurable until LTMS confirms its conflicting examples.
-    cec-or-number-width: ${LTMS_CEC_OR_NUMBER_WIDTH:6}
+    # Operator-selected 14-character CEC: year (4) + PETC (5) + separator (1) + OR (4).
+    cec-or-number-width: ${LTMS_CEC_OR_NUMBER_WIDTH:4}
   ingest:
     dev-key-enabled: ${DEV_CENTER_KEY_ENABLED:true}
     dev-key: ${DEV_CENTER_KEY:dev-insecure-key}

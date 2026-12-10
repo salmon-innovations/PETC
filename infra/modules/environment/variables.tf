@@ -99,6 +99,47 @@ variable "ltms_jwt_base_url" {
   description = "Production JWT service origin/base URL supplied by LTMS."
 }
 
+variable "ltms_cec_or_number_width" {
+  type        = number
+  default     = 4
+  description = "Official receipt number width in the 14-character CEC number."
+
+  validation {
+    condition     = var.ltms_cec_or_number_width == 4
+    error_message = "ltms_cec_or_number_width must be 4 for the 14-character CEC format."
+  }
+}
+
+variable "irds_enabled" {
+  type        = bool
+  default     = false
+  description = "Enables the IRDS writer after its connection and commissioning requirements are satisfied."
+}
+
+variable "irds_host" {
+  type        = string
+  default     = ""
+  description = "IRDS database host; supplied separately during commissioning."
+}
+
+variable "irds_port" {
+  type        = number
+  default     = 3306
+  description = "IRDS database port."
+}
+
+variable "irds_database" {
+  type        = string
+  default     = "lto_petcdb"
+  description = "IRDS database name."
+}
+
+variable "irds_secret_id" {
+  type        = string
+  default     = ""
+  description = "Secrets Manager ID under the environment IRDS namespace, containing JSON username and password."
+}
+
 variable "paymongo_enabled" {
   type        = bool
   default     = false

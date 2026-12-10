@@ -9,7 +9,10 @@ import com.petc.billing.BillingMode;
 import com.petc.settings.PlatformSettingsService;
 import com.petc.wallet.WalletService;
 import com.petc.ltms.LtmsSubmissionGateway;
+import com.petc.ltms.LtmsCenterNotEnabledException;
 import com.petc.ltms.config.LtmsSafetyGuard;
+import com.petc.ltms.config.LtmsCenterConfigRepository;
+import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -267,7 +270,9 @@ class SubmissionJobRunnerTest {
         when(ltmsGateway.upload(any(), any(), any(), any())).thenReturn(
                 new LtmsSubmissionGateway.Result(true, "PASSED", "CEC-1", "000001",
                         "INBOX-1", Instant.parse("2026-10-10T00:00:00Z"), null, null, "[]"));
-        runner = new SubmissionJobRunner(service, govClient, mapper, settings, wallet, ltmsGateway, ltmsSafety);
+        var configs = mock(LtmsCenterConfigRepository.class);
+        when(configs.findEnabledFor("tenant-1", "center-1")).thenReturn(Optional.of(mock(LtmsCenterConfigRepository.LtmsCenterConfig.class)));
+        runner = new SubmissionJobRunner(service, govClient, mapper, settings, wallet, ltmsGateway, ltmsSafety, configs);
         when(service.claimPending(anyInt()))
                 .thenReturn(List.of(pending("sub-live", "test-live", "ABC1234", 0, false)));
 
@@ -279,4 +284,64 @@ class SubmissionJobRunnerTest {
         verify(service, never()).markAcceptedAndCharge(
                 any(), any(), any(), any(), any(), any(), any(), any(), anyLong());
     }
+    @Test
+    void readOnlyCommissioningLeavesQueueUnclaimed() {
+        var safety = mock(LtmsSafetyGuard.class);
+        when(safety.productionModeSelected()).thenReturn(true);
+        runner = new SubmissionJobRunner(service, govClient, mapper, settings, wallet,
+                mock(LtmsSubmissionGateway.class), safety, mock(LtmsCenterConfigRepository.class));
+
+        runner.processPending();
+
+        verify(service, never()).claimPending(anyInt());
+    }
+
+    @Test
+    void productionSelectedWithoutOutboundAlsoLeavesQueueUnclaimed() {
+        var safety = mock(LtmsSafetyGuard.class);
+        when(safety.productionModeSelected()).thenReturn(true);
+        runner = new SubmissionJobRunner(service, govClient, mapper, settings, wallet,
+                mock(LtmsSubmissionGateway.class), safety, mock(LtmsCenterConfigRepository.class));
+
+        runner.processPending();
+
+        verify(service, never()).claimPending(anyInt());
+    }
+
+    @Test
+    void centerDisabledBetweenEligibilityAndDispatchIsHeld() throws Exception {
+        var gateway = mock(LtmsSubmissionGateway.class);
+        var safety = mock(LtmsSafetyGuard.class);
+        when(safety.uploadCallsPermitted()).thenReturn(true);
+        var configs = mock(LtmsCenterConfigRepository.class);
+        when(configs.findEnabledFor("tenant-1", "center-1"))
+                .thenReturn(Optional.of(mock(LtmsCenterConfigRepository.LtmsCenterConfig.class)));
+        when(gateway.upload(any(), any(), any(), any())).thenThrow(new LtmsCenterNotEnabledException());
+        runner = new SubmissionJobRunner(service, govClient, mapper, settings, wallet, gateway, safety, configs);
+        when(service.claimPending(anyInt())).thenReturn(List.of(pending("held", "test", "ABC1234", 1, false)));
+
+        runner.processPending();
+
+        verify(service).markLtmsRejected(eq("held"), eq("AUTH_BLOCKED"), isNull(), anyString(), isNull(), eq("[]"));
+        verify(service, never()).markLtmsRejected(eq("held"), eq("RECONCILING"), any(), any(), any(), any());
+    }
+
+    @Test
+    void disabledCenterIsHeldWithoutDispatchOrQuotaRelease() throws Exception {
+        var gateway = mock(LtmsSubmissionGateway.class);
+        var safety = mock(LtmsSafetyGuard.class);
+        when(safety.uploadCallsPermitted()).thenReturn(true);
+        var configs = mock(LtmsCenterConfigRepository.class);
+        when(configs.findEnabledFor("tenant-1", "center-1")).thenReturn(Optional.empty());
+        runner = new SubmissionJobRunner(service, govClient, mapper, settings, wallet, gateway, safety, configs);
+        when(service.claimPending(anyInt())).thenReturn(List.of(pending("held", "test", "ABC1234", 1, false)));
+
+        runner.processPending();
+
+        verify(service).markLtmsRejected(eq("held"), eq("AUTH_BLOCKED"), isNull(), anyString(), isNull(), eq("[]"));
+        verifyNoInteractions(gateway);
+        verify(wallet, never()).getBalance(anyString());
+        verify(service, never()).markAcceptedAndCharge(any(), any(), any(), any(), any(), any(), any(), any(), anyLong());
+    }
+
 }
