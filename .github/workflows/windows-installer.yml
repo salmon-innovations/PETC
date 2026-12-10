@@ -16,7 +16,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     env:
-      PETC_INSTALLER_VERSION: '0.1.22'
+      PETC_INSTALLER_VERSION: '0.1.24-marilao.1'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@v4
@@ -45,7 +45,7 @@ jobs:
           npm run build
           npx electron-builder --config installer/electron-builder.yml --win nsis --x64 --publish never
           Pop-Location
-      - name: Install and smoke test on Windows
+      - name: Install and test bundled timezone data on Windows
         shell: pwsh
         run: |
           $installer = Get-Item "desktop/dist/installer/PETC Desktop-$env:PETC_INSTALLER_VERSION-win-x64.exe"
@@ -54,6 +54,13 @@ jobs:
           if ($setup.ExitCode -ne 0) { throw "Installer exit code $($setup.ExitCode)" }
           $exe = Get-Item (Join-Path $installDir 'PETC Desktop.exe')
           $bundledSidecar = Get-Item (Join-Path $installDir 'resources/petc-sidecar/petc.exe')
+          $manilaZone = Join-Path $installDir 'resources/petc-sidecar/_internal/tzdata/zoneinfo/Asia/Manila'
+          if (-not (Test-Path $manilaZone -PathType Leaf)) { throw 'Asia/Manila is missing from the installed timezone data' }
+          $emptyZoneDirectory = Join-Path $env:RUNNER_TEMP 'petc-empty-zoneinfo'
+          New-Item -ItemType Directory -Path $emptyZoneDirectory -Force | Out-Null
+          $env:PYTHONTZPATH = $emptyZoneDirectory
+          $env:PYTHONNOUSERSITE = '1'
+          Remove-Item Env:PYTHONPATH, Env:PYTHONHOME -ErrorAction SilentlyContinue
           @(
             'petc.profile=dev'
             'petc.cloud.url=https://127.0.0.1:18443'
@@ -107,8 +114,14 @@ jobs:
                   }
                   const loginReady = Boolean(document.getElementById('login-email'));
                   try {
-                    const response = await fetch('http://127.0.0.1:8765/health');
-                    return { loginReady, health: (await response.json()).status };
+                    const base = 'http://127.0.0.1:8765';
+                    const health = await fetch(base + '/health').then(response => response.json());
+                    const login = await fetch(base + '/auth/login', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ email: 'installer-smoke@petc.invalid', password: 'unused-ci-value' }),
+                    });
+                    return { loginReady, health: health.status, loginStatus: login.status };
                   } catch (error) {
                     return { loginReady, error: String(error) };
                   }
@@ -118,8 +131,8 @@ jobs:
               },
             })));
           }).finally(() => socket.close());
-          assert.deepEqual(result?.result?.value, { loginReady: true, health: 'ok' });
-          console.log('Installed renderer displayed sign-in and reached the bundled sidecar');
+          assert.deepEqual(result?.result?.value, { loginReady: true, health: 'ok', loginStatus: 401 });
+          console.log('Installed renderer reached the local login endpoint using bundled timezone data');
           '@ | node --input-type=module -
           } finally {
             if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }

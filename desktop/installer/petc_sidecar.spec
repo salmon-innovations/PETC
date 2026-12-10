@@ -5,20 +5,28 @@
 from pathlib import Path
 import sys
 
-from PyInstaller.utils.hooks import collect_data_files
+from PyInstaller.utils.hooks import collect_all
 
 block_cipher = None
 # SPECPATH is the desktop/installer directory because this spec lives there.
 desktop_dir = Path(SPECPATH).resolve().parent
 sidecar_dir = desktop_dir / 'sidecar'
 
+# zoneinfo resolves tzdata.zoneinfo.* through importlib at runtime. Windows
+# needs both the IANA data files and the Python packages that locate them.
+timezone_datas, timezone_binaries, timezone_imports = (
+    collect_all('tzdata') if sys.platform == 'win32' else ([], [], [])
+)
+if sys.platform == 'win32' and 'tzdata.zoneinfo.Asia' not in timezone_imports:
+    raise RuntimeError('Windows sidecar requires the tzdata Asia timezone package')
+
 a = Analysis(
     [str(sidecar_dir / 'launcher.py')],
     pathex=[str(sidecar_dir)],
-    binaries=[],
+    binaries=timezone_binaries,
     datas=[
         (str(sidecar_dir / 'petc'), 'petc'),
-    ] + (collect_data_files('tzdata') if sys.platform == 'win32' else []),
+    ] + timezone_datas,
     hiddenimports=[
         'uvicorn.logging',
         'uvicorn.loops',
@@ -37,7 +45,7 @@ a = Analysis(
         'alembic',
         'alembic.runtime.migration',
         'alembic.operations',
-    ],
+    ] + timezone_imports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
