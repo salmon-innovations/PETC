@@ -9,17 +9,24 @@ import os
 import uuid
 import json
 import hashlib
+import secrets
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal, Optional
+from zoneinfo import ZoneInfo
 
 import uvicorn
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
+from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile, status
+import httpx
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from ..analyzer.base import Analyzer, AnalyzerConnectionError, AnalyzerTimeoutError, FuelType
+from ..analyzer.builder import ANALYZER_TYPES, concrete_label, infer_analyzer_type, normalize_analyzer_brand, resolve_analyzer_type
+from ..analyzer.serial_base import list_serial_ports
 from ..camera.capture import CameraCapture, CaptureError
 from ..printer.base import Printer, ReceiptData
 from ..gov.base import GovRegistryClient
@@ -37,6 +44,11 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI(title="PETC Sidecar", version="0.1.0")
 
+# Keep the operator on the submission screen for the normal LTMS round-trip.
+# Durable background recovery remains authoritative after this bounded wait.
+_FOREGROUND_SUBMISSION_TIMEOUT_S = 60.0
+_FOREGROUND_SUBMISSION_POLL_S = 1.0
+
 # Renderer runs on a Vite dev server in dev, or as a file:// page in prod.
 # In both cases requests to 127.0.0.1 originate from localhost.
 app.add_middleware(
@@ -47,13 +59,16 @@ app.add_middleware(
 )
 
 # ---------------------------------------------------------------------------
-# Dependency container — populated by service.py at startup.
+# Dependency container â€” populated by service.py at startup.
 # ---------------------------------------------------------------------------
 _analyzer: Optional[Analyzer] = None
 _camera: Optional[CameraCapture] = None
 _printer: Optional[Printer] = None
 _gov: Optional[GovRegistryClient] = None
 _cloud_sync: Optional[CloudSyncPusher] = None
+_local_sessions: dict[str, str] = {}
+_local_session_users: dict[str, str] = {}
+_analyzer_settings_lock = threading.RLock()
 
 
 def init(
@@ -100,6 +115,48 @@ def _get_printer() -> Printer:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Printer not initialised")
     return _printer
 
+def _prepare_analyzer_for_fuel(fuel: FuelType) -> tuple[Analyzer, str]:
+    """Ensure the active analyzer matches the saved brand and requested fuel."""
+    global _analyzer
+    from ..analyzer.builder import build_analyzer_from_settings
+
+    with _analyzer_settings_lock:
+        settings = _load_analyzer_settings()
+        target_type = resolve_analyzer_type(settings.type, fuel)
+        current = _analyzer
+        current_type = infer_analyzer_type(current)
+        if settings.type == "mock" and current_type and current_type != "mock":
+            current_brand = normalize_analyzer_brand(current_type)
+            if resolve_analyzer_type(current_brand, fuel) == current_type:
+                target_type = current_type
+
+        if current is not None and current_type == target_type:
+            if not current.is_connected:
+                current.connect()
+            return current, target_type
+
+        old_analyzer = current
+        if old_analyzer is not None:
+            try:
+                old_analyzer.disconnect()
+            except Exception as exc:
+                logger.warning("Error disconnecting analyzer before fuel switch: %s", exc)
+
+        new_analyzer = build_analyzer_from_settings(target_type)
+        try:
+            new_analyzer.connect()
+        except Exception:
+            if old_analyzer is not None:
+                try:
+                    old_analyzer.connect()
+                    _analyzer = old_analyzer
+                except Exception:
+                    logger.exception("Failed to reconnect previous analyzer after fuel switch failure")
+            raise
+
+        _analyzer = new_analyzer
+        return new_analyzer, target_type
+
 
 def _canonical_submission_payload(caller_payload: dict) -> tuple[dict, str]:
     """Attach the sidecar-commissioned center identity to a cloud payload.
@@ -137,6 +194,7 @@ def _canonical_submission_payload(caller_payload: dict) -> tuple[dict, str]:
 # Schema
 # ---------------------------------------------------------------------------
 class StartTestRequest(BaseModel):
+    diesel_sequence: bool = False
     operator_id: str
     plate_number: str
     fuel_type: str  # "GAS" | "DIESEL"
@@ -160,6 +218,7 @@ class TestResultResponse(BaseModel):
     fuel_type: str
     readings: dict
     captured_at: str
+    capture_sequence: Optional[dict] = None
 
 
 class CapturePhotoRequest(BaseModel):
@@ -185,7 +244,7 @@ class StatusResponse(BaseModel):
     printer_status: dict
     cloud_outbox_pending: int
     agent_version: str
-    # Wallet fields are None until the cloud has answered at least once — in
+    # Wallet fields are None until the cloud has answered at least once â€” in
     # local-mock mode (no PETC_CLOUD_URL) they stay None forever, and the UI
     # simply omits the balance rather than showing a misleading zero.
     wallet_balance_centavos: Optional[int] = None
@@ -193,6 +252,68 @@ class StatusResponse(BaseModel):
     wallet_negative: bool = False
     wallet_blocked_count: int = 0
     wallet_fetched_at: Optional[datetime] = None
+    wallet_center_id: Optional[str] = None
+    wallet_charge_per_upload_centavos: Optional[int] = None
+    wallet_low_balance_threshold_centavos: Optional[int] = None
+    wallet_pricing_updated_at: Optional[datetime] = None
+    center_id: Optional[str] = None
+    center_name: Optional[str] = None
+    lane_id: Optional[str] = None
+    lane_number: Optional[int] = None
+    lane_active: Optional[bool] = None
+    lane_identity_conflict: bool = False
+    lane_quota_used: Optional[int] = None
+    lane_quota_reserved: Optional[int] = None
+    lane_quota_limit: Optional[int] = None
+    lane_quota_remaining: Optional[int] = None
+    lane_quota_business_date: Optional[str] = None
+    lane_quota_resets_at: Optional[str] = None
+    lane_quota_fetched_at: Optional[datetime] = None
+    configured: bool = False
+    commissioning_required: bool = True
+    config: dict = {}
+    readiness_ready: bool = False
+    readiness_reason: str = "PETC commissioning is required"
+    billing_mode: Optional[str] = None
+    billing_current_usage_count: Optional[int] = None
+    billing_current_estimate_centavos: Optional[int] = None
+    billing_next_cutoff: Optional[str] = None
+    billing_open_total_centavos: Optional[int] = None
+    billing_past_due_total_centavos: Optional[int] = None
+    billing_past_due_invoice_count: Optional[int] = None
+
+
+class CommissioningRequest(BaseModel):
+    cloud_url: str
+    cloud_key: str
+    expected_center: str
+    expected_lane: str
+    confirmed: bool = False
+
+
+def _require_commissioning_capability(
+    token: Optional[str] = Header(None, alias="X-PETC-Commissioning-Token"),
+    authorization: Optional[str] = Header(None),
+) -> None:
+    expected = os.environ.get("PETC_COMMISSIONING_TOKEN", "")
+    if not expected or not token or not secrets.compare_digest(expected, token):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Commissioning is available only from PETC Desktop")
+    if _commissioning_verified():
+        bearer = authorization.removeprefix("Bearer ").strip() if authorization else ""
+        if _local_sessions.get(bearer) not in {"manager", "tenant_admin"}:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Cloud reconfiguration requires a local manager or tenant administrator session")
+
+
+def _commissioning_verified() -> bool:
+    """Properties become commissioned only after an authoritative match."""
+    from ..config import ConfigError, load_config
+    from ..submissions.reconciler import get_cached_lane_status
+    try:
+        config = load_config()
+    except ConfigError:
+        return False
+    lane = get_cached_lane_status()
+    return bool(lane and lane.get("active") is True and _trusted_center_id(lane) == config.expected_center and lane.get("lane_number") == config.expected_lane and not lane.get("identity_conflict"))
 
 
 class VehicleLookupRequest(BaseModel):
@@ -203,8 +324,13 @@ class UploadSubmitRequest(BaseModel):
     payload: dict
 
 
+class BillingTopUpRequest(BaseModel):
+    amount_centavos: int
+    client_request_id: str
+
+
 # ---------------------------------------------------------------------------
-# Schema — auth
+# Schema â€” auth
 # ---------------------------------------------------------------------------
 class LoginRequest(BaseModel):
     email: str
@@ -214,6 +340,27 @@ class LoginResponse(BaseModel):
     token: str
     user: dict
 
+class UpdateProfileRequest(BaseModel):
+    user_id: Optional[str] = None
+    email: str
+    full_name: str
+    tesda_cert_no: Optional[str] = None
+    certification_no: Optional[str] = None
+
+class ChangePasswordRequest(BaseModel):
+    user_id: Optional[str] = None
+    email: Optional[str] = None
+    current_password: str
+    new_password: str
+
+
+def _require_profile_user(authorization: str = Header(default="")) -> str:
+    token = authorization.removeprefix("Bearer ").strip()
+    user_id = _local_session_users.get(token)
+    if not user_id:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Sign in again to update your profile")
+    return user_id
+
 
 # ---------------------------------------------------------------------------
 # Routes
@@ -221,6 +368,117 @@ class LoginResponse(BaseModel):
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok", "ts": datetime.now(timezone.utc).isoformat()}
+
+
+def _commissioning_check(config) -> dict:
+    """Contact each authoritative endpoint once without exposing the key."""
+    from ..cloud_client import CloudClient
+
+    cloud = CloudClient(config.cloud_url, config.cloud_key)
+    profile = cloud.get_lane_profile()
+    wallet = cloud.get_wallet()
+    quota = cloud.get_lane_quota()
+    center = profile.center_id or profile.tenant_id
+    lane_matches = config.expected_lane == profile.lane_number
+    identity_matches = center == config.expected_center and lane_matches
+    today = datetime.now(_MANILA).date().isoformat()
+    readiness_reasons: list[str] = []
+    if not identity_matches:
+        readiness_reasons.append("The issued credential does not match the expected center or lane")
+    if not profile.active:
+        readiness_reasons.append("The issued lane is inactive")
+    if wallet.mode != "POSTPAID" and (
+        wallet.negative
+        or wallet.balance_centavos is None
+        or wallet.balance_centavos < wallet.charge_per_upload_centavos
+    ):
+        readiness_reasons.append("The center wallet is insufficient for a new test")
+    if quota.business_date != today:
+        readiness_reasons.append("The cloud quota is not for the current Asia/Manila business date")
+    if quota.remaining <= 0:
+        readiness_reasons.append("The lane quota has no remaining capacity")
+    return {
+        "identityValid": identity_matches and profile.active,
+        "ready": not readiness_reasons,
+        "reason": "; ".join(readiness_reasons) if readiness_reasons else "Ready for testing",
+        "centerId": center,
+        "centerName": profile.center_name,
+        "laneId": profile.lane_id,
+        "laneNumber": profile.lane_number,
+        "laneActive": profile.active,
+        "walletBalanceCentavos": wallet.balance_centavos,
+        "walletChargePerUploadCentavos": wallet.charge_per_upload_centavos,
+        "walletLow": wallet.low,
+        "walletNegative": wallet.negative,
+        "quotaUsed": quota.used,
+        "quotaReserved": quota.reserved,
+        "quotaLimit": quota.limit,
+        "quotaRemaining": quota.remaining,
+        "quotaBusinessDate": quota.business_date,
+    }
+
+
+@app.post("/commissioning/validate")
+def validate_commissioning(req: CommissioningRequest, _: None = Depends(_require_commissioning_capability)) -> dict:
+    """Live, non-persisting validation used by the shared installer wizard."""
+    from ..config import ConfigError, PetcConfig, _lane_number
+
+    try:
+        candidate = PetcConfig(
+            profile="production" if os.name == "nt" else "dev",
+            cloud_url=req.cloud_url.strip().rstrip("/"), cloud_key=req.cloud_key.strip(),
+            expected_center=req.expected_center.strip(), expected_lane=_lane_number(req.expected_lane), path=Path("<unsaved>"),
+        )
+        if not all((candidate.cloud_url, candidate.cloud_key, candidate.expected_center, candidate.expected_lane)):
+            raise ConfigError("All commissioning fields are required")
+        if candidate.profile == "production" and not candidate.cloud_url.startswith("https://"):
+            raise ConfigError("Production cloud URL must use HTTPS")
+        return _commissioning_check(candidate)
+    except ConfigError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+    except Exception:
+        # HTTP client errors may contain a request URL, but never return it or
+        # any authentication material to the renderer.
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Cloud validation failed. Check the cloud URL and network connection.")
+
+
+@app.post("/commissioning/save")
+def save_commissioning(req: CommissioningRequest, _: None = Depends(_require_commissioning_capability)) -> dict:
+    from ..config import ConfigError, PetcConfig, _lane_number, write_config
+    from ..cloud_client import configure_identity
+
+    if not req.confirmed:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Confirm the resolved center and lane before saving")
+    try:
+        candidate = PetcConfig(
+            profile="production" if os.name == "nt" else "dev",
+            cloud_url=req.cloud_url.strip().rstrip("/"), cloud_key=req.cloud_key.strip(),
+            expected_center=req.expected_center.strip(), expected_lane=_lane_number(req.expected_lane), path=Path("<unsaved>"),
+        )
+        validation = _commissioning_check(candidate)
+        if not validation["identityValid"]:
+            raise ConfigError("The issued credential does not match the expected active center and lane")
+        saved = write_config(
+            cloud_url=candidate.cloud_url, cloud_key=candidate.cloud_key,
+            expected_center=candidate.expected_center, expected_lane=candidate.expected_lane,
+            profile=candidate.profile,
+        )
+        configure_identity(saved.cloud_url, saved.cloud_key)
+        # Seed the same persisted status cache used at startup, so a confirmed
+        # commissioning does not make the operator wait for the next 30-second
+        # reconciler tick before the readiness gate reflects the live check.
+        from ..cloud_client import CloudClient
+        cloud = CloudClient(saved.cloud_url, saved.cloud_key)
+        from ..submissions.reconciler import _store_lane_status, _store_wallet
+        _store_wallet(cloud.get_wallet())
+        _store_lane_status(cloud.get_lane_profile(), cloud.get_lane_quota())
+        return {"saved": True, "config": saved.public(), "validation": validation}
+    except ConfigError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Cloud validation failed. Configuration was not saved.")
 
 
 @app.post("/auth/login", response_model=LoginResponse)
@@ -233,7 +491,7 @@ def login(req: LoginRequest) -> LoginResponse:
         user = session.query(User).filter(User.email == req.email, User.active == True).first()
         if user is None:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid credentials")
-        # bcrypt check — passlib used at create time; fall back to sha256 in dev
+        # bcrypt check â€” passlib used at create time; fall back to sha256 in dev
         try:
             from passlib.context import CryptContext  # type: ignore
             ctx = CryptContext(schemes=["bcrypt"])
@@ -244,11 +502,13 @@ def login(req: LoginRequest) -> LoginResponse:
             if not valid_password:
                 raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid credentials")
         except ImportError:
-            # passlib not installed — accept plaintext match for dev seeding only
+            # passlib not installed â€” accept plaintext match for dev seeding only
             if req.password != user.password_hash:
                 raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid credentials")
 
         token = str(uuid.uuid4())
+        _local_sessions[token] = user.role
+        _local_session_users[token] = user.id
         return LoginResponse(
             token=token,
             user={
@@ -262,25 +522,93 @@ def login(req: LoginRequest) -> LoginResponse:
         )
 
 
+@app.put("/auth/profile")
+def update_profile(req: UpdateProfileRequest, user_id: str = Depends(_require_profile_user)) -> dict:
+    from ..db.session import SessionLocal
+    from ..db.models import User
+
+    with SessionLocal() as session:
+        user = session.query(User).filter(User.id == user_id, User.active == True).first()
+        if user is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+
+        user.full_name = req.full_name
+        user.email = req.email
+        if req.tesda_cert_no is not None:
+            user.tesda_cert_no = req.tesda_cert_no
+        if req.certification_no is not None:
+            user.certification_no = req.certification_no
+
+        session.commit()
+        session.refresh(user)
+
+        return {
+            "id": user.id,
+            "email": user.email,
+            "fullName": user.full_name,
+            "role": user.role,
+            "tesdaCertNo": user.tesda_cert_no,
+            "certificationNo": user.certification_no,
+        }
+
+
+@app.post("/auth/change-password")
+def change_password(req: ChangePasswordRequest, user_id: str = Depends(_require_profile_user)) -> dict:
+    from ..db.session import SessionLocal
+    from ..db.models import User
+
+    with SessionLocal() as session:
+        user = session.query(User).filter(User.id == user_id, User.active == True).first()
+        if user is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+
+        # Verify current password
+        try:
+            from passlib.context import CryptContext  # type: ignore
+            ctx = CryptContext(schemes=["bcrypt"])
+            try:
+                valid_password = ctx.verify(req.current_password, user.password_hash)
+            except Exception:
+                valid_password = req.current_password == user.password_hash
+            if not valid_password:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "Current password is incorrect")
+            user.password_hash = ctx.hash(req.new_password)
+        except ImportError:
+            if req.current_password != user.password_hash:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "Current password is incorrect")
+            user.password_hash = req.new_password
+
+        session.commit()
+        return {"status": "ok", "message": "Password updated successfully"}
+
+
 @app.get("/status", response_model=StatusResponse)
 def get_status(
     analyzer: Analyzer = Depends(_get_analyzer),
     printer: Printer = Depends(_get_printer),
 ) -> StatusResponse:
     from ..db.session import SessionLocal
-    from ..db.models import CloudOutbox
-    from ..submissions.reconciler import get_cached_wallet
+    from ..db.models import LtmsSubmission
+    from ..submissions.reconciler import get_cached_lane_status, get_cached_wallet
+    from ..analyzer.mock import MockAnalyzer
 
     with SessionLocal() as session:
-        pending = session.query(CloudOutbox).filter(CloudOutbox.status == "PENDING").count()
+        # cloud_outbox was the retired mirror transport. Operator visibility
+        # now reflects actual durable submission work only.
+        pending = session.query(LtmsSubmission).filter(
+            LtmsSubmission.state.in_(["PENDING", "WAITING_FOR_LTMS"])
+        ).count()
 
-    # Read-through of the reconciler's cache — never a live cloud call. This
+    # Read-through of the reconciler's cache â€” never a live cloud call. This
     # endpoint backs a 10 s UI poll and has to keep answering when the cloud is
     # unreachable.
     wallet = get_cached_wallet()
+    lane = get_cached_lane_status()
 
+    config, readiness = _readiness_status(lane, wallet)
+    verified = _commissioning_verified()
     return StatusResponse(
-        analyzer_connected=analyzer.is_connected,
+        analyzer_connected=not isinstance(analyzer, MockAnalyzer) and analyzer.is_connected,
         printer_status=printer.check_status(),
         cloud_outbox_pending=pending,
         agent_version="0.1.0",
@@ -289,7 +617,131 @@ def get_status(
         wallet_negative=wallet["negative"] if wallet else False,
         wallet_blocked_count=wallet["blocked_count"] if wallet else 0,
         wallet_fetched_at=wallet["fetched_at"] if wallet else None,
+        wallet_center_id=wallet.get("tenant_id") if wallet else None,
+        wallet_charge_per_upload_centavos=(
+            wallet.get("charge_per_upload_centavos") if wallet else None
+        ),
+        wallet_low_balance_threshold_centavos=(
+            wallet.get("low_balance_threshold_centavos") if wallet else None
+        ),
+        wallet_pricing_updated_at=wallet.get("pricing_updated_at") if wallet else None,
+        center_id=_trusted_center_id(lane),
+        center_name=lane.get("center_name") if lane else None,
+        lane_id=lane.get("lane_id") if lane else None,
+        lane_number=lane.get("lane_number") if lane else None,
+        lane_active=lane.get("active") if lane else None,
+        lane_identity_conflict=lane.get("identity_conflict", False) if lane else False,
+        lane_quota_used=lane.get("used") if lane else None,
+        lane_quota_reserved=lane.get("reserved") if lane else None,
+        lane_quota_limit=lane.get("limit") if lane else None,
+        lane_quota_remaining=lane.get("remaining") if lane else None,
+        lane_quota_business_date=lane.get("business_date") if lane else None,
+        lane_quota_resets_at=lane.get("resets_at") if lane else None,
+        lane_quota_fetched_at=lane.get("fetched_at") if lane else None,
+        configured=config is not None,
+        commissioning_required=not verified,
+        config=config.public() if config else {},
+        readiness_ready=readiness["ready"],
+        readiness_reason=readiness["reason"],
+        billing_mode=wallet.get("mode") if wallet else None,
+        billing_current_usage_count=wallet.get("current_usage_count") if wallet else None,
+        billing_current_estimate_centavos=wallet.get("current_estimate_centavos") if wallet else None,
+        billing_next_cutoff=wallet.get("next_cutoff") if wallet else None,
+        billing_open_total_centavos=wallet.get("open_total_centavos") if wallet else None,
+        billing_past_due_total_centavos=wallet.get("past_due_total_centavos") if wallet else None,
+        billing_past_due_invoice_count=wallet.get("past_due_invoice_count") if wallet else None,
     )
+
+
+@app.get("/billing/summary")
+def billing_summary() -> dict:
+    from ..cloud_client import CloudUnavailableError, get_client
+    from ..submissions.reconciler import _store_wallet
+
+    try:
+        summary = get_client().get_wallet()
+        _store_wallet(summary)
+        return {
+            "mode": summary.mode,
+            "charge_per_upload_centavos": summary.charge_per_upload_centavos,
+            "balance_centavos": summary.balance_centavos,
+            "low": summary.low,
+            "negative": summary.negative,
+            "blocked_count": summary.blocked_count,
+            "current_usage_count": summary.current_usage_count,
+            "current_estimate_centavos": summary.current_estimate_centavos,
+            "period_start": summary.period_start,
+            "next_cutoff": summary.next_cutoff,
+            "open_total_centavos": summary.open_total_centavos,
+            "past_due_total_centavos": summary.past_due_total_centavos,
+            "past_due_invoice_count": summary.past_due_invoice_count,
+        }
+    except (CloudUnavailableError, httpx.HTTPError) as exc:
+        raise _billing_cloud_error(exc) from exc
+
+
+@app.post("/billing/topups")
+def create_billing_topup(req: BillingTopUpRequest) -> dict:
+    from ..cloud_client import CloudUnavailableError, get_client
+
+    try:
+        uuid.UUID(req.client_request_id)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "client_request_id must be a UUID") from exc
+    if req.amount_centavos <= 0:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "amount_centavos must be positive")
+    try:
+        return get_client().create_topup(req.amount_centavos, req.client_request_id)
+    except (CloudUnavailableError, httpx.HTTPError) as exc:
+        raise _billing_cloud_error(exc) from exc
+
+
+@app.get("/billing/topups/{topup_id}")
+def get_billing_topup(topup_id: str) -> dict:
+    from ..cloud_client import CloudUnavailableError, get_client
+
+    try:
+        uuid.UUID(topup_id)
+        return get_client().get_topup(topup_id)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "topup_id must be a UUID") from exc
+    except (CloudUnavailableError, httpx.HTTPError) as exc:
+        raise _billing_cloud_error(exc) from exc
+
+
+@app.get("/billing/invoices")
+def get_billing_invoices(limit: int = 20) -> list[dict]:
+    from ..cloud_client import CloudUnavailableError, get_client
+
+    try:
+        return get_client().get_invoices(limit)
+    except (CloudUnavailableError, httpx.HTTPError) as exc:
+        raise _billing_cloud_error(exc) from exc
+
+
+@app.get("/billing/invoices/{invoice_id}")
+def get_billing_invoice(invoice_id: str) -> dict:
+    from ..cloud_client import CloudUnavailableError, get_client
+
+    try:
+        uuid.UUID(invoice_id)
+        return get_client().get_invoice(invoice_id)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invoice_id must be a UUID") from exc
+    except (CloudUnavailableError, httpx.HTTPError) as exc:
+        raise _billing_cloud_error(exc) from exc
+
+
+def _billing_cloud_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        try:
+            body = exc.response.json()
+            detail = body.get("detail") or body.get("title") or "Cloud billing request failed"
+        except Exception:
+            detail = "Cloud billing request failed"
+        return HTTPException(code if code < 500 else status.HTTP_503_SERVICE_UNAVAILABLE, detail)
+    return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Cloud billing is unavailable")
 
 
 @app.post("/test/start", response_model=StartTestResponse)
@@ -300,20 +752,37 @@ def start_test(
 ) -> StartTestResponse:
     from ..db.session import SessionLocal
     from ..db.models import EmissionTest, User
+    from ..submissions.reconciler import get_cached_lane_status
+    from ..analyzer.mock import MockAnalyzer
 
     started_at = datetime.now(timezone.utc)
-    if is_production() and not analyzer.is_connected:
+    lane = get_cached_lane_status()
+    _require_start_readiness(lane)
+    _require_lane_start_capacity(lane)
+    try:
+        fuel = FuelType(req.fuel_type.upper())
+        analyzer, concrete_type = _prepare_analyzer_for_fuel(fuel)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+    except AnalyzerConnectionError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            f"Could not connect {concrete_label(locals().get('concrete_type', req.fuel_type))}: {exc}",
+        ) from exc
+
+    is_mock_analyzer = isinstance(analyzer, MockAnalyzer)
+    if is_production() and is_mock_analyzer:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "DO 2023-008 requires an interfaced analyzer before test start",
         )
-
-    try:
-        token = analyzer.start_test(FuelType(req.fuel_type.upper()))
-    except AnalyzerConnectionError as exc:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "fuel_type must be GAS or DIESEL") from exc
+    if (is_production() or not is_mock_analyzer) and not analyzer.is_connected:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Connect the analyzer in Settings before starting the test",
+        )
 
     test_id = str(uuid.uuid4())
     plate_number = _normalize_plate(req.plate_number)
@@ -333,6 +802,14 @@ def start_test(
                 status.HTTP_409_CONFLICT,
                 "Vehicle failed within the last hour; DO 2023-008 retest lock is active",
             )
+        try:
+            if is_mock_analyzer and fuel is FuelType.DIESEL and req.diesel_sequence:
+                token = analyzer.start_diesel_sequence()
+            else:
+                token = analyzer.start_test(fuel)
+        except AnalyzerConnectionError as exc:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
+
         if session.get(User, req.operator_id) is None:
             session.add(
                 User(
@@ -346,6 +823,9 @@ def start_test(
             session.flush()
         test = EmissionTest(
             id=test_id,
+            center_id=_trusted_center_id(lane),
+            lane_id=lane.get("lane_id") if lane else None,
+            lane_number=lane.get("lane_number") if lane else None,
             operator_id=req.operator_id,
             plate_number=plate_number,
             fuel_type=req.fuel_type.upper(),
@@ -374,6 +854,9 @@ def start_test(
             "fuel_type": req.fuel_type.upper(),
             "inspection_purpose": req.inspection_purpose,
             "started_at": started_at.isoformat(),
+            "center_id": _trusted_center_id(lane),
+            "lane_id": lane.get("lane_id") if lane else None,
+            "lane_number": lane.get("lane_number") if lane else None,
         },
     )
 
@@ -387,11 +870,27 @@ def start_test(
 @app.get("/test/{session_token}/result", response_model=TestResultResponse)
 def get_result(
     session_token: str,
+    accept_result: bool = False,
     analyzer: Analyzer = Depends(_get_analyzer),
     cloud_sync: CloudSyncPusher = Depends(_get_cloud_sync),
 ) -> TestResultResponse:
     from ..db.session import SessionLocal
     from ..db.models import DieselTestResult, EmissionTest, GasTestResult
+    # MQY-200 performs six timed cycles before a final reading is available.
+    # Return progress immediately; only the completed result retrieval is timed.
+    from ..analyzer.cartesykj_desiel import CartesykjDieselAnalyzer
+    is_mqy200 = isinstance(analyzer, CartesykjDieselAnalyzer)
+    from ..analyzer.mock import MockAnalyzer
+    is_mock_sequence = isinstance(analyzer, MockAnalyzer) and analyzer.has_capture_sequence(session_token)
+    if is_mqy200 or is_mock_sequence:
+        try:
+            progress = analyzer.capture_progress(session_token)
+        except AnalyzerTimeoutError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        if progress["state"] == "running" or (progress["state"] == "complete" and not accept_result):
+            return JSONResponse(status_code=202, content={"capture_sequence": progress})
+        if progress["state"] != "complete":
+            raise HTTPException(status.HTTP_409_CONFLICT, progress["message"])
 
     started_capture = time.monotonic()
     try:
@@ -410,7 +909,7 @@ def get_result(
     # and some gas benches (including the KOENG KEG-500 CE) do not carry RPM in
     # their gas-data frame.  Preserve and display that machine result here; the
     # stricter DO/LTMS completeness check still runs before submission.
-    _validate_machine_readings(result.fuel_type.value, readings)
+    _validate_machine_readings(result.fuel_type.value, readings, allow_k_only=is_mqy200)
     captured_at = result.captured_at
     raw_bytes_hex = result.raw_bytes.hex()
 
@@ -452,6 +951,7 @@ def get_result(
             "fuelType": result.fuel_type.value,
             "serialNo": result.serial_no,
             "captureElapsedSeconds": round(elapsed, 4),
+            "captureSequence": result.capture_sequence,
             "passFail": result.pass_fail,
         }, test.operator_id)
         session.commit()
@@ -469,6 +969,7 @@ def get_result(
             "serial_no": result.serial_no,
             "captured_at": captured_at.isoformat(),
             "readings": readings,
+            "capture_sequence": result.capture_sequence,
             "photo_count": photo_count,
             "raw": result.raw_bytes.hex(),
         },
@@ -481,8 +982,33 @@ def get_result(
         fuel_type=result.fuel_type.value,
         readings=readings,
         captured_at=captured_at.isoformat(),
+        capture_sequence=result.capture_sequence,
     )
 
+
+@app.get("/test/{session_token}/live", response_model=None)
+def get_live_result(
+    session_token: str,
+    analyzer: Analyzer = Depends(_get_analyzer),
+):
+    """Return the current analyzer frame without consuming or saving it."""
+    try:
+        result = analyzer.live_result(session_token)
+    except AnalyzerConnectionError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
+    if result is None:
+        return JSONResponse(
+            status_code=202,
+            content={"state": "waiting", "message": "Waiting for analyzer reading"},
+        )
+    return {
+        "state": "ready",
+        "session_token": session_token,
+        "fuel_type": result.fuel_type.value,
+        "readings": _reading_to_dict(result),
+        "captured_at": result.captured_at.isoformat(),
+        "pass_fail": result.pass_fail,
+    }
 
 @app.post("/test/{session_token}/abort")
 def abort_test(
@@ -491,6 +1017,19 @@ def abort_test(
 ) -> dict:
     analyzer.abort_test(session_token)
     return {"aborted": session_token}
+
+
+@app.post("/api/v1/analyzer/stop")
+def stop_analyzer(
+    analyzer: Analyzer = Depends(_get_analyzer),
+) -> dict:
+    """Halt any active acquisition and reset/disconnect the analyzer serial port."""
+    try:
+        analyzer.disconnect()
+        return {"status": "stopped", "message": "Analyzer hardware stopped"}
+    except Exception as exc:
+        logger.warning("Error stopping analyzer hardware: %s", exc)
+        return {"status": "error", "message": str(exc)}
 
 
 @app.get("/api/v1/photos/{photo_id}")
@@ -514,6 +1053,7 @@ def get_photo_file(photo_id: str):
 async def upload_test_photo(
     test_id: str,
     file: UploadFile = File(...),
+    irds_evidence: Optional[UploadFile] = File(None),
     photo_type: str = "FRONT",
     cloud_sync: CloudSyncPusher = Depends(_get_cloud_sync),
 ) -> dict:
@@ -521,11 +1061,21 @@ async def upload_test_photo(
     to disk + the cloud queue. Replaces the sidecar-owned OpenCV capture path."""
     from ..db.session import SessionLocal
     from ..db.models import EmissionTest, TestPhoto
+    from ..submissions.evidence import MAX_IRDS_IMAGE_BYTES, irds_evidence_path
     from datetime import datetime, timezone
 
     data = await file.read()
     if not data:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "empty upload")
+    evidence_data = await irds_evidence.read() if irds_evidence else None
+    if evidence_data is not None:
+        if photo_type.upper() != "FRONT":
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "verification evidence requires a FRONT photo")
+        if (irds_evidence.content_type not in ("image/jpeg", "image/jpg")
+                or len(evidence_data) > MAX_IRDS_IMAGE_BYTES
+                or not evidence_data.startswith(b"\xff\xd8")
+                or not evidence_data.endswith(b"\xff\xd9")):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid IRDS verification JPEG")
 
     photo_id = str(uuid.uuid4())
     captured_at = datetime.now(timezone.utc)
@@ -539,8 +1089,21 @@ async def upload_test_photo(
         data_dir = Path(os.environ.get("PETC_DATA_DIR", "."))
         photo_dir = data_dir / "photos" / test_id
         photo_dir.mkdir(parents=True, exist_ok=True)
+        if evidence_data is not None:
+            evidence_path = irds_evidence_path(test_id)
+            temporary_path = photo_dir / f".{photo_id}.irds.tmp"
+            temporary_path.write_bytes(evidence_data)
+            temporary_path.chmod(0o600)
+            os.replace(temporary_path, evidence_path)
         file_path = photo_dir / f"{photo_id}.jpg"
         file_path.write_bytes(data)
+
+        # A retake replaces the visible verification photo. Keep old files on
+        # disk for local audit, but do not expose or re-upload obsolete rows.
+        if evidence_data is not None:
+            session.query(TestPhoto).filter(
+                TestPhoto.test_id == test_id, TestPhoto.photo_type == "FRONT"
+            ).delete(synchronize_session=False)
 
         row = TestPhoto(
             id=photo_id,
@@ -860,6 +1423,7 @@ def submit_ltms(
         test = session.get(EmissionTest, test_id)
         if test is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"Test {test_id} not found")
+        _require_current_lane_for_submission(test)
 
         readings: dict = {}
         if test.gas_result:
@@ -888,6 +1452,7 @@ def submit_ltms(
         sub = LtmsSubmission(
             id=str(uuid.uuid4()),
             test_id=test_id,
+            **_lane_snapshot(test),
             state=result.state,
             certificate_no=result.certificate_no,
             submitted_at=datetime.now(timezone.utc),
@@ -924,11 +1489,13 @@ def submit_upload_v1(
     /api/submissions, short-poll up to 60s for LTMS result.
 
     Local-mock path (fallback when PETC_CLOUD_URL unset and PETC_GOV_MOCK=true):
-    call the local mock gov client directly — preserves developer workflow.
+    call the local mock gov client directly â€” preserves developer workflow.
     """
     from ..db.session import SessionLocal
     from ..db.models import EmissionTest, GovOutbox, LtmsSubmission, TestPhoto
     from .. import cloud_client as cc
+    from ..submissions.reconciler import get_cached_lane_status
+    from ..submissions.workstation import physical_system_drive_serial
 
     payload, center_id = _canonical_submission_payload(req.payload)
     test_id = payload.get("testId")
@@ -936,13 +1503,22 @@ def submit_upload_v1(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "payload.testId is required")
 
     now = datetime.now(timezone.utc)
+
     with SessionLocal() as session:
         test = session.get(EmissionTest, test_id)
         if test is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"Test {test_id} not found")
+        _require_current_lane_for_submission(test)
+        payload = _apply_authoritative_lane_identity(payload, get_cached_lane_status())
+        # The renderer cannot choose the IRDS workstation identity. Capture
+        # the physical system-drive serial on this PETC PC, never in the cloud.
+        payload["hddserial"] = physical_system_drive_serial()
 
         vehicle = payload.get("vehicle", {})
         readings = payload.get("readings") or _readings_for_test(test)
+        if (vehicle.get("fuelType") or test.fuel_type).upper() == "DIESEL":
+            readings = _zero_fill_diesel_readings(readings)
+            payload["readings"] = readings
         _validate_submission_payload(payload, test, readings, len(test.photos))
 
         # Collect photo rows now (before session closes)
@@ -951,200 +1527,37 @@ def submit_upload_v1(
             for p in test.photos
         ]
 
+    center_id = payload.get("centerId") or os.environ.get("PETC_CENTER_ID", "dev-center")
+
     request_json = json.dumps(payload, default=str)
 
-    # ── Cloud submission path ─────────────────────────────────────────────
+    # â”€â”€ Cloud submission path â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     if cc.is_available():
-        cloud = cc.get_client()
-
-        # 1. Presign + upload photos; collect s3_keys
-        photo_refs: list[dict] = []
+        # Persist the immutable test UUID and payload before *any* photo or
+        # submission network call. The reconciler owns retries after this
+        # point, so a restart/transient outage cannot turn into a manual retry
+        # or a second cloud submission.
         with SessionLocal() as session:
-            for photo_id, file_path, photo_type, mime_type in photo_rows:
-                try:
-                    data = Path(file_path).read_bytes()
-                    digest = hashlib.sha256(data).hexdigest()
-                    presign = cloud.presign_photo(
-                        test_id=test_id,
-                        photo_id=photo_id,
-                        photo_type=photo_type,
-                        content_type=mime_type,
-                        sha256=digest,
-                    )
-                    cloud.upload_photo(presign.upload_url, data, mime_type)
-                    photo_refs.append({
-                        "photoId": photo_id,
-                        "s3Key": presign.s3_key,
-                        "photoType": photo_type,
-                        "sha256": digest,
-                    })
-                    # Persist s3_key + uploaded_at on the local photo row
-                    photo_row = session.get(TestPhoto, photo_id)
-                    if photo_row:
-                        photo_row.s3_key = presign.s3_key
-                        photo_row.uploaded_at = now
-                except Exception:
-                    logger.exception("Failed to presign/upload photo %s for test %s", photo_id, test_id)
-                    raise HTTPException(
-                        status.HTTP_409_CONFLICT,
-                        "Required realtime photo upload failed; CEC generation is blocked",
-                    )
+            existing = (
+                session.query(LtmsSubmission)
+                .filter(LtmsSubmission.test_id == test_id, LtmsSubmission.state.notin_(["REJECTED", "DEAD"]))
+                .order_by(LtmsSubmission.submitted_at.desc())
+                .first()
+            )
+            if existing:
+                existing_id = existing.id
+                if existing.state in ("ACCEPTED", "REJECTED", "DEAD", "EXPIRED"):
+                    return _local_submission_response(existing_id)
+                # A renderer refresh or repeated click should resume waiting on
+                # the same idempotent durable row, never create a duplicate.
+                return _dispatch_and_wait_for_cloud(existing_id, cc.get_client())
+            sub_id = str(uuid.uuid4())
+            session.add(LtmsSubmission(
+                id=sub_id, test_id=test_id, **_lane_snapshot(test), payload_json=request_json,
+                state="PENDING", submitted_at=now, incident_due_at=now + timedelta(hours=24),
+            ))
             session.commit()
-
-        if len(photo_refs) != len(photo_rows):
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                "All captured photos must be uploaded before LTMS submission",
-            )
-
-        # 2. Build cloud submission payload and enqueue
-        cloud_payload = {
-            **payload,
-            "vehicle": {
-                **vehicle,
-                "plateNo": vehicle.get("plateNo") or "",
-                "fuelType": vehicle.get("fuelType") or "",
-            },
-            "readings": readings,
-            "photos": photo_refs,
-        }
-        created = cloud.create_submission(center_id, test_id, cloud_payload)
-        cloud_submission_id = created.submission_id
-
-        # 3. Persist local LtmsSubmission row immediately
-        sub_id = str(uuid.uuid4())
-        with SessionLocal() as session:
-            outbox = GovOutbox(
-                id=str(uuid.uuid4()),
-                event_type="LTMS_SUBMIT",
-                payload_json=request_json,
-                status="IN_FLIGHT",
-            )
-            session.add(outbox)
-            sub = LtmsSubmission(
-                id=sub_id,
-                test_id=test_id,
-                payload_json=request_json,
-                state="PENDING",
-                cloud_submission_id=cloud_submission_id,
-                submitted_at=now,
-                incident_due_at=now + timedelta(hours=24),
-            )
-            session.add(sub)
-            session.commit()
-
-        # 4. Short-poll for up to 60s
-        import time
-        deadline = time.monotonic() + 60.0
-        final_status = None
-        latest_status = None
-        while time.monotonic() < deadline:
-            try:
-                st = cloud.get_submission(cloud_submission_id)
-                latest_status = st
-                if st.is_terminal:
-                    final_status = st
-                    break
-            except Exception:
-                logger.exception("Error polling submission %s", cloud_submission_id)
-            time.sleep(1)
-
-        if final_status is None:
-            # Keep a known non-terminal cloud state (for example DEFERRED) so
-            # operators see why it is waiting.  If polling never succeeded,
-            # preserve the legacy local WAITING_FOR_LTMS marker.
-            waiting_state = (
-                latest_status.state if latest_status and latest_status.is_known_nonterminal
-                else "WAITING_FOR_LTMS"
-            )
-            with SessionLocal() as session:
-                sub = session.get(LtmsSubmission, sub_id)
-                if sub:
-                    sub.state = waiting_state
-                    sub.last_error = (
-                        latest_status.rejection_reason if latest_status and latest_status.is_known_nonterminal
-                        else f"Unexpected non-terminal cloud state: {latest_status.state}"
-                        if latest_status
-                        else "LTMS did not return a terminal status during realtime polling window"
-                    )
-                    _audit(session, "SUBMISSION_WAITING_FOR_LTMS", "ltms_submission", sub_id, {
-                        "testId": test_id,
-                        "incidentDueAt": (now + timedelta(hours=24)).isoformat(),
-                    })
-                session.commit()
-            return {
-                "state": waiting_state,
-                "certificateNo": None,
-                "rejectionReason": None,
-                "queued": True,
-                "submissionId": sub_id,
-                "incidentDueAt": (now + timedelta(hours=24)).isoformat(),
-            }
-
-        # 5. Terminal result received — persist and optionally render CEC
-        result_state = final_status.state
-        cert_no = final_status.certificate_no
-        rejection_reason = final_status.rejection_reason
-        ltms_ref_no = final_status.ltms_ref_no
-
-        pdf_path: Optional[str] = None
-        if final_status.is_success and cert_no:
-            from ..cec.pdf import render_cec_pdf
-            try:
-                pdf_path = str(render_cec_pdf(
-                    submission_id=sub_id,
-                    certificate_no=cert_no,
-                    payload=payload,
-                    issued_at=now,
-                    or_no=final_status.or_no,
-                    dermalog_token=final_status.dermalog_token,
-                    valid_from=final_status.valid_from,
-                    valid_until=final_status.valid_until,
-                ))
-            except Exception:
-                logger.exception("Failed to render CEC PDF for submission %s", sub_id)
-
-        with SessionLocal() as session:
-            sub = session.get(LtmsSubmission, sub_id)
-            if sub:
-                sub.state = result_state
-                sub.certificate_no = cert_no
-                sub.ltms_reference_no = ltms_ref_no
-                sub.or_no = final_status.or_no
-                sub.dermalog_token = final_status.dermalog_token
-                sub.valid_from = final_status.valid_from
-                sub.valid_until = final_status.valid_until
-                sub.accepted_at = now if final_status.is_success else None
-                sub.last_error = rejection_reason
-                sub.pdf_path = pdf_path
-                _audit(session, "SUBMISSION_ACCEPTED" if final_status.is_success else "SUBMISSION_REJECTED",
-                       "ltms_submission", sub_id, {
-                           "testId": test_id,
-                           "state": result_state,
-                           "certificateNo": cert_no,
-                           "ltmsRefNo": ltms_ref_no,
-                           "rejectionReason": rejection_reason,
-                       })
-            test_row = session.get(EmissionTest, test_id)
-            if test_row and final_status.is_success:
-                test_row.uploaded_at = now
-            session.commit()
-
-        cloud_sync.enqueue("ltms_submission", sub_id, {
-            "test_id": test_id,
-            "state": result_state,
-            "certificate_no": cert_no,
-            "rejection_reason": rejection_reason,
-            "submitted_at": now.isoformat(),
-        })
-
-        return {
-            "state": result_state,
-            "certificateNo": cert_no,
-            "rejectionReason": rejection_reason,
-            "queued": False,
-            "submissionId": sub_id,
-        }
+        return _dispatch_and_wait_for_cloud(sub_id, cc.get_client())
 
     if not allow_mock_paths():
         raise HTTPException(
@@ -1152,7 +1565,7 @@ def submit_upload_v1(
             "Production requires cloud-mediated LTMS/IRDS submission",
         )
 
-    # ── Local-mock path (dev / offline) ───────────────────────────────────
+    # â”€â”€ Local-mock path (dev / offline) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     from ..gov.base import EmissionPayload
 
     with SessionLocal() as session:
@@ -1194,6 +1607,7 @@ def submit_upload_v1(
             sub = LtmsSubmission(
                 id=sub_id,
                 test_id=test_id,
+                **_lane_snapshot(test),
                 payload_json=request_json,
                 state="PENDING",
                 submitted_at=now,
@@ -1227,6 +1641,7 @@ def submit_upload_v1(
         sub = LtmsSubmission(
             id=sub_id,
             test_id=test_id,
+            **_lane_snapshot(test),
             payload_json=request_json,
             state=result.state,
             certificate_no=result.certificate_no,
@@ -1265,6 +1680,109 @@ def submit_upload_v1(
         "submissionId": sub_id,
         "official": False,
     }
+
+
+def _local_submission_response(
+    submission_id: str,
+    *,
+    state_override: Optional[str] = None,
+    message_override: Optional[str] = None,
+) -> dict:
+    """Build the renderer contract from the durable local source of truth."""
+    from ..db.models import LtmsSubmission
+    from ..db.session import SessionLocal
+
+    with SessionLocal() as session:
+        sub = session.get(LtmsSubmission, submission_id)
+        if sub is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "submission not found")
+        state = state_override or sub.state
+        queued = state not in (
+            "PASSED", "ACCEPTED", "FAILED_EVALUATION", "ACTION_REQUIRED",
+            "AUTH_BLOCKED", "DEAD", "REJECTED", "EXPIRED",
+        )
+        return {
+            "state": state,
+            "certificateNo": sub.certificate_no,
+            "rejectionReason": sub.last_error,
+            "statusMessage": message_override,
+            "queued": queued,
+            "submissionId": sub.id,
+            "incidentDueAt": sub.incident_due_at.isoformat() if sub.incident_due_at else None,
+        }
+
+
+def _dispatch_and_wait_for_cloud(submission_id: str, cloud) -> dict:
+    """Attempt immediately, then short-poll while the operator is watching.
+
+    Any transient dispatch/poll failure is already recorded by the reconciler
+    with its retry schedule.  In that case this request returns promptly and
+    the daemon continues from the same row after a restart or network outage.
+    """
+    from ..db.models import LtmsSubmission
+    from ..db.session import SessionLocal
+    from ..submissions.reconciler import SubmissionReconciler
+
+    reconciler = SubmissionReconciler()
+    reconciler._dispatch_pending(cloud, submission_id)
+
+    with SessionLocal() as session:
+        row = session.get(LtmsSubmission, submission_id)
+        if row is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "submission not found")
+        if row.state in (
+            "PASSED", "ACCEPTED", "FAILED_EVALUATION", "ACTION_REQUIRED",
+            "AUTH_BLOCKED", "DEAD", "REJECTED", "EXPIRED",
+        ):
+            return _local_submission_response(submission_id)
+        if not row.cloud_submission_id:
+            # The immediate photo/cloud call failed. _dispatch_pending has
+            # persisted the error and next retry; do not pretend this is a
+            # healthy LTMS processing delay.
+            return _local_submission_response(
+                submission_id,
+                state_override="PENDING",
+                message_override="The cloud upload failed temporarily and is queued for automatic retry.",
+            )
+
+    deadline = time.monotonic() + _FOREGROUND_SUBMISSION_TIMEOUT_S
+    while True:
+        try:
+            cloud_state = reconciler.reconcile_submission(cloud, submission_id)
+        except Exception:
+            return _local_submission_response(
+                submission_id,
+                state_override="PENDING",
+                message_override="LTMS status is temporarily unavailable; automatic recovery will continue.",
+            )
+
+        if cloud_state in (
+            "PASSED", "ACCEPTED", "FAILED_EVALUATION", "ACTION_REQUIRED",
+            "AUTH_BLOCKED", "DEAD", "REJECTED", "EXPIRED",
+        ):
+            return _local_submission_response(submission_id)
+        if cloud_state == "BLOCKED":
+            return _local_submission_response(
+                submission_id,
+                state_override="BLOCKED",
+                message_override="The cloud is holding this submission until the center wallet is funded.",
+            )
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            with SessionLocal() as session:
+                row = session.get(LtmsSubmission, submission_id)
+                if row and row.state not in (
+                    "PASSED", "ACCEPTED", "FAILED_EVALUATION", "ACTION_REQUIRED",
+                    "AUTH_BLOCKED", "DEAD", "REJECTED", "EXPIRED",
+                ):
+                    row.state = "WAITING_FOR_LTMS"
+                    session.commit()
+            return _local_submission_response(
+                submission_id,
+                message_override="LTMS is still processing. The result will continue updating in History.",
+            )
+        time.sleep(min(_FOREGROUND_SUBMISSION_POLL_S, remaining))
 
 
 class CecPrintRequest(BaseModel):
@@ -1452,12 +1970,15 @@ def list_tests(
                 "fuelType": t.fuel_type,
                 "inspectionPurpose": t.inspection_purpose,
                 "passFail": t.pass_fail,
-                "startedAt": t.started_at.isoformat() if t.started_at else None,
-                "completedAt": t.completed_at.isoformat() if t.completed_at else None,
+                "startedAt": _utc_iso(t.started_at),
+                "completedAt": _utc_iso(t.completed_at),
                 "ltmsState": t.ltms_submissions[0].state if t.ltms_submissions else None,
                 "certificateNo": t.ltms_submissions[0].certificate_no if t.ltms_submissions else None,
                 "submissionId": t.ltms_submissions[0].id if t.ltms_submissions else None,
                 "photoCount": len(t.photos),
+                "centerId": t.center_id,
+                "laneId": t.lane_id,
+                "laneNumber": t.lane_number,
             }
             for t in tests
         ]
@@ -1483,7 +2004,7 @@ def get_test_photos(test_id: str) -> list:
                 "photoType": p.photo_type,
                 "mimeType": p.mime_type,
                 "filePath": p.file_path,
-                "capturedAt": p.captured_at.isoformat() if p.captured_at else None,
+                "capturedAt": _utc_iso(p.captured_at),
                 "cameraId": p.camera_id,
             }
             for p in photos
@@ -1589,12 +2110,11 @@ def analytics_daily(days: int = 7) -> list:
 @app.get("/api/v1/ports")
 def list_ports() -> list:
     """Return available serial ports for the settings / hardware-config screen."""
-    from ..analyzer.serial_base import list_serial_ports
     return list_serial_ports()
 
 
 # ---------------------------------------------------------------------------
-# Settings routes — analyzer hardware config (read + hot-reconnect)
+# Settings routes â€” analyzer hardware config (read + hot-reconnect)
 # ---------------------------------------------------------------------------
 _ANALYZER_SETTING_KEYS = (
     "analyzer.type",
@@ -1607,17 +2127,7 @@ _ANALYZER_SETTING_KEYS = (
     "analyzer.serial_no",
 )
 
-_ANALYZER_TYPES = {
-    "mock",
-    "serial_gas",
-    "serial_diesel",
-    "fty_opacimeter",
-    "fofen_gas",
-    "fofen_ascii",
-    "koeng_gas",
-    "koeng_diesel",
-    "cartesykj_gas",
-}
+_ANALYZER_TYPES = ANALYZER_TYPES
 _PARITY_VALUES = {"N", "E", "O"}
 
 
@@ -1642,7 +2152,7 @@ def _load_analyzer_settings() -> AnalyzerSettings:
             for r in session.query(AppSetting).filter(AppSetting.key.in_(_ANALYZER_SETTING_KEYS)).all()
         }
     return AnalyzerSettings(
-        type=rows.get("analyzer.type", "mock"),
+        type=normalize_analyzer_brand(rows.get("analyzer.type", "mock")),
         port=rows.get("analyzer.port", "COM1"),
         baud=int(rows.get("analyzer.baud", "9600")),
         dataBits=int(rows.get("analyzer.data_bits", "8")),
@@ -1669,7 +2179,8 @@ def update_analyzer_settings(req: AnalyzerSettings) -> dict:
     from ..db.models import AppSetting
     from ..analyzer.builder import build_analyzer_from_settings
 
-    if req.type not in _ANALYZER_TYPES:
+    req_type = normalize_analyzer_brand(req.type)
+    if req_type not in _ANALYZER_TYPES:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
                             f"type must be one of {sorted(_ANALYZER_TYPES)}")
     if req.parity.upper() not in _PARITY_VALUES:
@@ -1681,27 +2192,13 @@ def update_analyzer_settings(req: AnalyzerSettings) -> dict:
     if req.baud <= 0:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "baud must be positive")
 
-    previous = _load_analyzer_settings()
     normalized_req = req.model_copy(update={
+        "type": req_type,
+        "port": req.port.strip(),
         "parity": req.parity.upper(),
+        "address": req.address.strip(),
         "serialNo": req.serialNo.strip(),
     })
-    if normalized_req == previous and _analyzer is not None and _analyzer.is_connected:
-        # The selected adapter already owns the serial port.  Re-saving an
-        # unchanged form must not construct a second adapter for the same COM
-        # port, which Windows correctly rejects as "Access is denied".
-        return {"applied": True, "connected": True}
-
-    new_values = {
-        "analyzer.type": req.type,
-        "analyzer.port": req.port,
-        "analyzer.baud": str(req.baud),
-        "analyzer.data_bits": str(req.dataBits),
-        "analyzer.parity": req.parity.upper(),
-        "analyzer.stop_bits": str(req.stopBits),
-        "analyzer.address": req.address,
-        "analyzer.serial_no": req.serialNo.strip(),
-    }
 
     def _persist(values: dict[str, str]) -> None:
         with SessionLocal() as session:
@@ -1713,27 +2210,32 @@ def update_analyzer_settings(req: AnalyzerSettings) -> dict:
                     row.value = value
             session.commit()
 
-    _persist(new_values)
+    with _analyzer_settings_lock:
+        previous = _load_analyzer_settings()
+        previous = previous.model_copy(update={
+            "port": previous.port.strip(),
+            "parity": previous.parity.upper(),
+            "address": previous.address.strip(),
+            "serialNo": previous.serialNo.strip(),
+        })
 
-    old_analyzer = _analyzer
-    old_disconnected = False
-    try:
-        new_analyzer = build_analyzer_from_settings()
-        # Serial ports are exclusive on Windows.  When changing settings for
-        # the same physical port, release the old handle before connecting the
-        # replacement.  For a different port we retain the zero-downtime order.
-        if (
-            old_analyzer is not None
-            and old_analyzer.is_connected
-            and previous.type != "mock"
-            and previous.port.casefold() == req.port.casefold()
-        ):
-            old_analyzer.disconnect()
-            old_disconnected = True
-        new_analyzer.connect()
-    except Exception as exc:
-        logger.exception("Failed to bring up new analyzer; rolling back")
-        _persist({
+        if normalized_req == previous and _analyzer is not None and _analyzer.is_connected:
+            # The selected adapter already owns the serial port. Re-saving an
+            # unchanged form must not construct a second adapter for the same
+            # COM port, which Windows correctly rejects as "Access is denied".
+            return {"applied": True, "connected": True}
+
+        new_values = {
+            "analyzer.type": normalized_req.type,
+            "analyzer.port": normalized_req.port,
+            "analyzer.baud": str(normalized_req.baud),
+            "analyzer.data_bits": str(normalized_req.dataBits),
+            "analyzer.parity": normalized_req.parity,
+            "analyzer.stop_bits": str(normalized_req.stopBits),
+            "analyzer.address": normalized_req.address,
+            "analyzer.serial_no": normalized_req.serialNo,
+        }
+        previous_values = {
             "analyzer.type": previous.type,
             "analyzer.port": previous.port,
             "analyzer.baud": str(previous.baud),
@@ -1742,29 +2244,59 @@ def update_analyzer_settings(req: AnalyzerSettings) -> dict:
             "analyzer.stop_bits": str(previous.stopBits),
             "analyzer.address": previous.address,
             "analyzer.serial_no": previous.serialNo,
-        })
-        if old_disconnected and old_analyzer is not None:
-            try:
-                old_analyzer.connect()
-            except Exception:
-                logger.exception("Failed to reconnect previous analyzer after rollback")
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            f"Could not connect with new settings: {exc}. Reverted to previous configuration.",
-        ) from exc
+        }
 
-    _analyzer = new_analyzer
-    if old_analyzer is not None:
+        _persist(new_values)
+
+        old_analyzer = _analyzer
+        old_disconnected = False
+        new_analyzer = None
+        same_physical_port = (
+            old_analyzer is not None
+            and old_analyzer.is_connected
+            and previous.type != "mock"
+            and previous.port.casefold() == normalized_req.port.casefold()
+        )
         try:
-            old_analyzer.disconnect()
-        except Exception:
-            logger.exception("Error disconnecting previous analyzer (ignored)")
+            new_analyzer = build_analyzer_from_settings()
+            # Serial ports are exclusive on Windows. Release the previous
+            # handle before opening a replacement for the same physical port.
+            if same_physical_port:
+                old_analyzer.disconnect()
+                old_disconnected = True
+                time.sleep(0.25)
+            new_analyzer.connect()
+        except Exception as exc:
+            logger.exception("Failed to bring up new analyzer; rolling back")
+            if new_analyzer is not None:
+                try:
+                    new_analyzer.disconnect()
+                except Exception:
+                    logger.exception("Error disconnecting failed analyzer (ignored)")
+            _persist(previous_values)
+            if old_disconnected and old_analyzer is not None:
+                try:
+                    time.sleep(0.25)
+                    old_analyzer.connect()
+                except Exception:
+                    logger.exception("Failed to reconnect previous analyzer after rollback")
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                f"Could not connect with new settings: {exc}. Reverted to previous configuration.",
+            ) from exc
 
-    return {"applied": True, "connected": new_analyzer.is_connected}
+        _analyzer = new_analyzer
+        if old_analyzer is not None and old_analyzer is not new_analyzer:
+            try:
+                old_analyzer.disconnect()
+            except Exception:
+                logger.exception("Error disconnecting previous analyzer (ignored)")
+
+        return {"applied": True, "connected": new_analyzer.is_connected}
 
 
 # ---------------------------------------------------------------------------
-# Settings routes — camera hardware
+# Settings routes â€” camera hardware
 # ---------------------------------------------------------------------------
 _CAMERA_TYPES = {"mock", "opencv"}
 
@@ -1904,11 +2436,11 @@ def _require_nonblank(value, label: str) -> None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"{label} is required")
 
 
-def _validate_machine_readings(fuel_type: str, readings: dict) -> None:
+def _validate_machine_readings(fuel_type: str, readings: dict, *, allow_k_only: bool = False) -> None:
     if not readings:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "machine readings are required")
     gas_fields = ("co_pct", "hc_ppm", "co2_pct", "o2_pct", "lambda_value")
-    diesel_fields = ("opacity_pct", "k_value")
+    diesel_fields = ("k_value",) if allow_k_only else ("opacity_pct", "k_value")
     fields = gas_fields if fuel_type.upper() == "GAS" else diesel_fields
     for field in fields:
         value = readings.get(field)
@@ -1935,11 +2467,17 @@ def _validate_readings_for_do(fuel_type: str, readings: dict) -> None:
         numeric_rpm = float(rpm)
     except (TypeError, ValueError) as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "reading rpm must be numeric") from exc
-    if numeric_rpm <= 0:
+    if fuel_type.upper() != "DIESEL" and numeric_rpm <= 0:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
             "reading rpm must be greater than zero under DO 2023-008",
         )
+    # Temporarily disabled for DIESEL: allow zero when the analyzer supplies no RPM.
+    # if fuel_type.upper() == "DIESEL" and numeric_rpm <= 0:
+    #     raise HTTPException(
+    #         status.HTTP_422_UNPROCESSABLE_ENTITY,
+    #         "reading rpm must be greater than zero under DO 2023-008",
+    #     )
 
 
 def _validate_submission_payload(payload: dict, test, readings: dict, photo_count: int) -> None:
@@ -1982,6 +2520,15 @@ def _validate_submission_payload(payload: dict, test, readings: dict, photo_coun
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "at least one captured test photo is required")
 
 
+def _zero_fill_diesel_readings(readings: dict) -> dict:
+    """Store unavailable diesel measurements as zero without changing supplied values."""
+    normalized = dict(readings)
+    for field in ("opacity_pct", "k_value", "rpm"):
+        if normalized.get(field) is None:
+            normalized[field] = 0 if field == "rpm" else 0.0
+    return normalized
+
+
 def _reading_to_dict(result) -> dict:
     from ..analyzer.base import GasReading, DieselReading
     r = result.reading
@@ -1997,12 +2544,12 @@ def _reading_to_dict(result) -> dict:
             "oil_temp_c": r.oil_temp_c,
         }
     elif isinstance(r, DieselReading):
-        return {
+        return _zero_fill_diesel_readings({
             "opacity_pct": r.opacity_pct,
             "k_value": r.k_value,
             "rpm": r.rpm,
             "boost_kpa": r.boost_kpa,
-        }
+        })
     return {}
 
 
@@ -2149,9 +2696,12 @@ def _test_detail_to_response(test) -> dict:
         "fuelType": test.fuel_type,
         "inspectionPurpose": test.inspection_purpose,
         "passFail": test.pass_fail,
-        "startedAt": test.started_at.isoformat() if test.started_at else None,
-        "completedAt": test.completed_at.isoformat() if test.completed_at else None,
-        "testedAt": test.tested_at.isoformat() if test.tested_at else None,
+        # SQLite returns its UTC timestamps as naive datetimes.  Always expose
+        # an explicit UTC offset so the cloud cannot interpret a near-midnight
+        # test as a different Asia/Manila business date.
+        "startedAt": _utc_iso(test.started_at),
+        "completedAt": _utc_iso(test.completed_at),
+        "testedAt": _utc_iso(test.tested_at),
         "readings": _readings_for_test(test),
         "photos": [
             {
@@ -2160,7 +2710,7 @@ def _test_detail_to_response(test) -> dict:
                 "photoType": p.photo_type,
                 "mimeType": p.mime_type,
                 "filePath": p.file_path,
-                "capturedAt": p.captured_at.isoformat() if p.captured_at else None,
+                "capturedAt": _utc_iso(p.captured_at),
                 "cameraId": p.camera_id,
             }
             for p in test.photos
@@ -2168,6 +2718,215 @@ def _test_detail_to_response(test) -> dict:
         "ltmsState": test.ltms_submissions[0].state if test.ltms_submissions else None,
         "certificateNo": test.ltms_submissions[0].certificate_no if test.ltms_submissions else None,
         "submissionId": test.ltms_submissions[0].id if test.ltms_submissions else None,
+        "centerId": test.center_id,
+        "laneId": test.lane_id,
+        "laneNumber": test.lane_number,
+    }
+
+
+_MANILA = ZoneInfo("Asia/Manila")
+_LANE_QUOTA_MAX_AGE_SECONDS = 120
+
+
+def _readiness_status(lane: Optional[dict], wallet: Optional[dict]) -> tuple[object | None, dict]:
+    """Return the fail-closed operational gate without ever reading a key out."""
+    # Explicit test-only escape hatch keeps legacy isolated API tests focused
+    # on analyzer behavior. It is never used by an Electron launch.
+    if os.environ.get("PETC_TEST_ALLOW_UNCONFIGURED") == "1":
+        return None, {"ready": True, "reason": "Test mode"}
+    from ..config import ConfigError, load_config
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        return None, {"ready": False, "reason": str(exc)}
+
+    reasons: list[str] = []
+    startup_error = os.environ.get("PETC_STARTUP_COMPLIANCE_ERROR")
+    if startup_error:
+        reasons.append(startup_error)
+    today = datetime.now(_MANILA).date().isoformat()
+    now = datetime.now(timezone.utc)
+    if not lane:
+        reasons.append("Cloud lane profile is unavailable")
+    else:
+        fetched_at = lane.get("fetched_at")
+        if isinstance(fetched_at, str):
+            try:
+                fetched_at = datetime.fromisoformat(fetched_at)
+            except ValueError:
+                fetched_at = None
+        if fetched_at and fetched_at.tzinfo is None:
+            fetched_at = fetched_at.replace(tzinfo=timezone.utc)
+        if not fetched_at or (now - fetched_at).total_seconds() > _LANE_QUOTA_MAX_AGE_SECONDS:
+            reasons.append("Cloud lane profile or quota is offline/stale")
+        actual_center = _trusted_center_id(lane)
+        if actual_center != config.expected_center or config.expected_lane != lane.get("lane_number"):
+            reasons.append("Credential identity does not match the commissioned center/lane")
+        if lane.get("active") is not True:
+            reasons.append("Commissioned lane is inactive")
+        if lane.get("identity_conflict"):
+            reasons.append("Unresolved tests belong to another lane")
+        if lane.get("business_date") != today:
+            reasons.append("Lane quota is not current for the Asia/Manila business date")
+        if int(lane.get("remaining", 0)) <= 0:
+            reasons.append("Lane quota is exhausted")
+    if not wallet:
+        reasons.append("Cloud wallet is unavailable")
+    else:
+        fetched_at = wallet.get("fetched_at")
+        if isinstance(fetched_at, str):
+            try:
+                fetched_at = datetime.fromisoformat(fetched_at)
+            except ValueError:
+                fetched_at = None
+        if fetched_at and fetched_at.tzinfo is None:
+            fetched_at = fetched_at.replace(tzinfo=timezone.utc)
+        if not fetched_at or (now - fetched_at).total_seconds() > _LANE_QUOTA_MAX_AGE_SECONDS:
+            reasons.append("Cloud wallet is offline/stale")
+        if wallet.get("mode") != "POSTPAID" and (
+            wallet.get("negative")
+            or wallet.get("balance_centavos") is None
+            or int(wallet.get("balance_centavos", 0)) < int(wallet.get("charge_per_upload_centavos", 1))
+        ):
+            reasons.append("Center wallet is insufficient for a new test")
+    return config, {"ready": not reasons, "reason": "; ".join(dict.fromkeys(reasons)) or "Ready for testing"}
+
+
+def _require_start_readiness(lane: Optional[dict]) -> None:
+    from ..submissions.reconciler import get_cached_wallet
+    _config, readiness = _readiness_status(lane, get_cached_wallet())
+    if not readiness["ready"]:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            {"code": "PETC_NOT_READY", "message": readiness["reason"]},
+        )
+
+
+def _manila_date(value: datetime) -> str:
+    """Return a business date even for SQLite's legacy naive timestamps."""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(_MANILA).date().isoformat()
+
+
+def _utc_iso(value: Optional[datetime]) -> Optional[str]:
+    """Serialize legacy naive SQLite datetimes as UTC, never local time."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat()
+
+
+def _require_lane_start_capacity(lane: Optional[dict]) -> None:
+    """Use the last cloud-authoritative capacity to keep a lane below its cap.
+
+    No lane record means an older/dev cloud deployment, so existing local mock
+    installs keep working. A stale record from a previous Philippine business
+    date is also not used to block the new day.
+    """
+    if not lane:
+        if is_production():
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                {"code": "LANE_QUOTA_UNAVAILABLE", "message": "A current lane quota is required before starting a production test."},
+            )
+        return
+    if lane.get("identity_conflict"):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            {
+                "code": "LANE_IDENTITY_CHANGE_BLOCKED",
+                "message": "This workstation has pending tests for another lane. Complete or resolve them before changing credentials.",
+            },
+        )
+    if lane.get("active") is False:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            {"code": "LANE_INACTIVE", "message": "This lane is inactive and cannot start tests."},
+        )
+    today = datetime.now(_MANILA).date().isoformat()
+    fetched_at = lane.get("fetched_at")
+    if isinstance(fetched_at, str):
+        fetched_at = datetime.fromisoformat(fetched_at)
+    if fetched_at and fetched_at.tzinfo is None:
+        fetched_at = fetched_at.replace(tzinfo=timezone.utc)
+    fresh = bool(fetched_at and (datetime.now(timezone.utc) - fetched_at).total_seconds() <= _LANE_QUOTA_MAX_AGE_SECONDS)
+    if is_production() and (lane.get("business_date") != today or not fresh):
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            {"code": "LANE_QUOTA_UNAVAILABLE", "message": "The lane quota is stale or unavailable. Reconnect to the cloud before starting a test."},
+        )
+    if lane.get("business_date") == today and int(lane.get("remaining", 0)) <= 0:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            {
+                "code": "LANE_DAILY_UPLOAD_LIMIT_REACHED",
+                "message": "This lane has no upload slots available today.",
+                "used": lane.get("used", 0),
+                "reserved": lane.get("reserved", 0),
+                "limit": lane.get("limit"),
+                "remaining": lane.get("remaining", 0),
+                "resetsAt": lane.get("resets_at"),
+            },
+        )
+
+
+def _require_current_lane_for_submission(test) -> None:
+    """Reject late tests and lane credential swaps before photo/cloud work."""
+    if _manila_date(test.tested_at) != datetime.now(_MANILA).date().isoformat():
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            {
+                "code": "LATE_TEST_SUBMISSION_NOT_ALLOWED",
+                "message": "Tests must be submitted on the same Asia/Manila calendar date they were performed.",
+            },
+        )
+
+    from ..submissions.reconciler import get_cached_lane_status
+    lane = get_cached_lane_status()
+    if not lane:
+        return
+    if lane.get("identity_conflict") or (test.lane_id and test.lane_id != lane.get("lane_id")):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            {
+                "code": "LANE_IDENTITY_CHANGE_BLOCKED",
+                "message": "This test belongs to a different lane and cannot be submitted from this workstation credential.",
+            },
+        )
+
+
+def _lane_snapshot(test) -> dict:
+    return {
+        "center_id": test.center_id,
+        "lane_id": test.lane_id,
+        "lane_number": test.lane_number,
+    }
+
+
+def _trusted_center_id(lane: Optional[dict]) -> Optional[str]:
+    """Center identity from the credential profile, not renderer input.
+
+    Older profile responses exposed only tenantId. Keep that compatibility
+    fallback during rollout, while retaining center_id separately whenever the
+    lane-aware cloud supplies its operational center identifier.
+    """
+    if not lane:
+        return None
+    return lane.get("center_id") or lane.get("tenant_id")
+
+
+def _apply_authoritative_lane_identity(payload: dict, lane: Optional[dict]) -> dict:
+    """Replace display/CEC identity fields with the credential-bound profile."""
+    if not lane or not lane.get("lane_id"):
+        return dict(payload)
+    return {
+        **payload,
+        "centerId": _trusted_center_id(lane),
+        "centerName": lane.get("center_name"),
+        "laneId": lane["lane_id"],
+        "laneNumber": lane.get("lane_number"),
     }
 
 

@@ -4,6 +4,7 @@
  * and cached — it never changes for the lifetime of the window.
  */
 import axios, { type AxiosInstance } from "axios";
+import { useAuthStore } from "../store/authStore";
 import type { SidecarStatus, VehicleInfo, DriverInfo, OwnerInfo, EmissionTestDetail, TestPhoto, InspectionPurpose } from "../types";
 
 let _client: AxiosInstance | null = null;
@@ -30,8 +31,32 @@ export interface StartTestResponse {
   startedAt: string;
 }
 
+export interface CaptureSequence {
+  simulated?: boolean;
+  sample_count?: number;
+  invalid_count?: number;
+  state: "running" | "complete" | "cancelled" | "error";
+  message: string;
+  cycle: number;
+  countdown: number | null;
+  current_k: number | null;
+  peaks: number[];
+  average: number | null;
+  cycles: { cycle: number; samples: number[]; responses: string[]; peak: number }[];
+}
+
 export interface TestResultResponse {
   testId: string;
+  sessionToken: string;
+  passFail: boolean | null;
+  fuelType: string;
+  readings: Record<string, number | null>;
+  capturedAt: string;
+  captureSequence?: CaptureSequence | null;
+}
+
+export interface LiveResultResponse {
+  state: "ready" | "waiting";
   sessionToken: string;
   passFail: boolean | null;
   fuelType: string;
@@ -78,6 +103,7 @@ export type LtmsSubmissionState =
   | "DEAD"
   | "ACCEPTED"
   | "REJECTED"
+  | "EXPIRED"
   | "WAITING_FOR_LTMS";
 
 export function isLtmsSuccessState(state: string | null | undefined): boolean {
@@ -87,7 +113,8 @@ export function isLtmsSuccessState(state: string | null | undefined): boolean {
 export function isLtmsTerminalState(state: string | null | undefined): boolean {
   return state === "PASSED" || state === "ACCEPTED"
     || state === "FAILED_EVALUATION" || state === "ACTION_REQUIRED"
-    || state === "AUTH_BLOCKED" || state === "DEAD" || state === "REJECTED";
+    || state === "AUTH_BLOCKED" || state === "DEAD" || state === "REJECTED"
+    || state === "EXPIRED";
 }
 
 export function isLtmsNonterminalState(state: string | null | undefined): boolean {
@@ -99,11 +126,51 @@ export interface LtmsSubmitResponse {
   state: LtmsSubmissionState;
   certificateNo: string | null;
   rejectionReason: string | null;
+  statusMessage?: string | null;
   queued?: boolean;
   submissionId?: string;
 }
 
-export type AnalyzerType = "mock" | "serial_gas" | "serial_diesel" | "fty_opacimeter" | "fofen_gas" | "fofen_ascii" | "koeng_gas" | "koeng_diesel" | "cartesykj_gas";
+export interface SidecarApiError {
+  code?: string;
+  message?: string;
+  used?: number;
+  reserved?: number;
+  limit?: number;
+  remaining?: number;
+  resetsAt?: string | null;
+}
+
+export interface CommissioningValidation {
+  identityValid: boolean;
+  ready: boolean;
+  reason: string;
+  centerId: string;
+  centerName: string | null;
+  laneId: string;
+  laneNumber: number;
+  laneActive: boolean;
+  walletBalanceCentavos: number;
+  walletChargePerUploadCentavos: number;
+  walletLow: boolean;
+  walletNegative: boolean;
+  quotaUsed: number;
+  quotaReserved: number;
+  quotaLimit: number;
+  quotaRemaining: number;
+  quotaBusinessDate: string;
+}
+
+export function sidecarErrorMessage(error: unknown): string {
+  if (axios.isAxiosError(error)) {
+    const detail = error.response?.data?.detail;
+    if (typeof detail === "string") return detail;
+    if (detail?.message) return detail.message;
+  }
+  return "The request could not be completed. Check the sidecar and try again.";
+}
+
+export type AnalyzerType = "mock" | "cartesykj" | "koeng" | "fofen" | "generic_serial" | "serial_gas" | "serial_diesel" | "fty_opacimeter" | "fofen_gas" | "fofen_ascii" | "koeng_gas" | "koeng_diesel" | "cartesykj_gas" | "cartesykj_diesel" | "cartesykj_desiel";
 
 export interface AnalyzerSettings {
   type: AnalyzerType;
@@ -136,6 +203,51 @@ export interface CameraInfo {
   resolution: string;
 }
 
+export interface BillingSummary {
+  mode: "PREPAID" | "POSTPAID";
+  chargePerUploadCentavos: number;
+  balanceCentavos: number | null;
+  low: boolean;
+  negative: boolean;
+  blockedCount: number;
+  currentUsageCount: number | null;
+  currentEstimateCentavos: number | null;
+  periodStart: string | null;
+  nextCutoff: string | null;
+  openTotalCentavos: number | null;
+  pastDueTotalCentavos: number | null;
+  pastDueInvoiceCount: number | null;
+}
+
+export interface BillingTopUp {
+  id: string;
+  clientRequestId: string;
+  amountCentavos: number;
+  currency: string;
+  status: "CREATING" | "AWAITING_PAYMENT" | "PAID" | "EXPIRED" | "FAILED" | "CANCELLED";
+  qrImage: string | null;
+  testUrl: string | null;
+  expiresAt: string | null;
+  paidAt: string | null;
+  failureMessage: string | null;
+}
+
+export interface BillingInvoice {
+  id: string;
+  invoice_number: string;
+  period_start: string;
+  period_end: string;
+  due_at: string;
+  total_centavos: number;
+  amount_paid_centavos: number;
+  status: string;
+}
+
+export interface BillingInvoiceDetail extends BillingInvoice {
+  usage: Array<{ submission_id: string; test_id: string; cec_number: string | null; amount_centavos: number; accepted_at: string }>;
+  payments: Array<{ id: string; amount_centavos: number; method: string; external_reference: string; paid_at: string }>;
+}
+
 // ── API calls ──────────────────────────────────────────────────────────────
 export const sidecarClient = {
   async getStatus(): Promise<SidecarStatus> {
@@ -153,7 +265,100 @@ export const sidecarClient = {
       walletNegative: data.wallet_negative ?? false,
       walletBlockedCount: data.wallet_blocked_count ?? 0,
       walletFetchedAt: data.wallet_fetched_at ?? null,
+      walletCenterId: data.wallet_center_id ?? null,
+      walletChargePerUploadCentavos: data.wallet_charge_per_upload_centavos ?? null,
+      walletLowBalanceThresholdCentavos: data.wallet_low_balance_threshold_centavos ?? null,
+      walletPricingUpdatedAt: data.wallet_pricing_updated_at ?? null,
+      centerId: data.center_id ?? null,
+      centerName: data.center_name ?? null,
+      laneId: data.lane_id ?? null,
+      laneNumber: data.lane_number ?? null,
+      laneActive: data.lane_active ?? null,
+      laneIdentityConflict: data.lane_identity_conflict ?? false,
+      laneQuotaUsed: data.lane_quota_used ?? null,
+      laneQuotaReserved: data.lane_quota_reserved ?? null,
+      laneQuotaLimit: data.lane_quota_limit ?? null,
+      laneQuotaRemaining: data.lane_quota_remaining ?? null,
+      laneQuotaBusinessDate: data.lane_quota_business_date ?? null,
+      laneQuotaResetsAt: data.lane_quota_resets_at ?? null,
+      laneQuotaFetchedAt: data.lane_quota_fetched_at ?? null,
+      configured: data.configured ?? false,
+      commissioningRequired: data.commissioning_required ?? true,
+      config: data.config ?? {},
+      readinessReady: data.readiness_ready ?? false,
+      readinessReason: data.readiness_reason ?? "PETC commissioning is required",
+      billingMode: data.billing_mode ?? null,
+      billingCurrentUsageCount: data.billing_current_usage_count ?? null,
+      billingCurrentEstimateCentavos: data.billing_current_estimate_centavos ?? null,
+      billingNextCutoff: data.billing_next_cutoff ?? null,
+      billingOpenTotalCentavos: data.billing_open_total_centavos ?? null,
+      billingPastDueTotalCentavos: data.billing_past_due_total_centavos ?? null,
+      billingPastDueInvoiceCount: data.billing_past_due_invoice_count ?? null,
     };
+  },
+
+  async validateCommissioning(params: { cloudUrl: string; cloudKey: string; expectedCenter: string; expectedLane: string }) {
+    const c = await client();
+    const token = await window.petcBridge.getCommissioningToken();
+    const { data } = await c.post("/commissioning/validate", {
+      cloud_url: params.cloudUrl, cloud_key: params.cloudKey,
+      expected_center: params.expectedCenter, expected_lane: params.expectedLane,
+    }, { headers: commissioningHeaders(token) });
+    return data as CommissioningValidation;
+  },
+
+  async saveCommissioning(params: { cloudUrl: string; cloudKey: string; expectedCenter: string; expectedLane: string }) {
+    const c = await client();
+    const token = await window.petcBridge.getCommissioningToken();
+    const { data } = await c.post("/commissioning/save", {
+      cloud_url: params.cloudUrl, cloud_key: params.cloudKey,
+      expected_center: params.expectedCenter, expected_lane: params.expectedLane, confirmed: true,
+    }, { headers: commissioningHeaders(token) });
+    return data as { saved: boolean; validation: CommissioningValidation };
+  },
+
+  async getBillingSummary(): Promise<BillingSummary> {
+    const c = await client();
+    const { data } = await c.get("/billing/summary");
+    return {
+      mode: data.mode,
+      chargePerUploadCentavos: data.charge_per_upload_centavos,
+      balanceCentavos: data.balance_centavos ?? null,
+      low: data.low ?? false,
+      negative: data.negative ?? false,
+      blockedCount: data.blocked_count ?? 0,
+      currentUsageCount: data.current_usage_count ?? null,
+      currentEstimateCentavos: data.current_estimate_centavos ?? null,
+      periodStart: data.period_start ?? null,
+      nextCutoff: data.next_cutoff ?? null,
+      openTotalCentavos: data.open_total_centavos ?? null,
+      pastDueTotalCentavos: data.past_due_total_centavos ?? null,
+      pastDueInvoiceCount: data.past_due_invoice_count ?? null,
+    };
+  },
+
+  async createBillingTopUp(amountCentavos: number, clientRequestId: string): Promise<BillingTopUp> {
+    const c = await client();
+    const { data } = await c.post("/billing/topups", {
+      amount_centavos: amountCentavos,
+      client_request_id: clientRequestId,
+    });
+    return data;
+  },
+
+  async getBillingTopUp(id: string): Promise<BillingTopUp> {
+    const c = await client();
+    return (await c.get(`/billing/topups/${id}`)).data;
+  },
+
+  async getBillingInvoices(): Promise<BillingInvoice[]> {
+    const c = await client();
+    return (await c.get("/billing/invoices?limit=20")).data;
+  },
+
+  async getBillingInvoice(id: string): Promise<BillingInvoiceDetail> {
+    const c = await client();
+    return (await c.get(`/billing/invoices/${id}`)).data;
   },
 
   async startTest(params: {
@@ -167,6 +372,7 @@ export const sidecarClient = {
       operator_id: params.operatorId,
       plate_number: params.plateNumber,
       fuel_type: params.fuelType,
+      diesel_sequence: params.fuelType === "DIESEL",
       inspection_purpose: params.inspectionPurpose,
     });
     return {
@@ -176,11 +382,64 @@ export const sidecarClient = {
     };
   },
 
-  async getResult(sessionToken: string): Promise<TestResultResponse> {
+  async getResult(
+    sessionToken: string,
+    onProgress?: (progress: CaptureSequence) => void,
+    signal?: AbortSignal,
+    onReady?: () => Promise<void>,
+  ): Promise<TestResultResponse> {
     const c = await client();
-    const { data } = await c.get(`/test/${sessionToken}/result`);
+    const deadline = Date.now() + 180_000;
+    let response = await c.get(`/test/${sessionToken}/result`, { signal });
+    while (response.status === 202) {
+      const progress = response.data.capture_sequence as CaptureSequence;
+      onProgress?.(progress);
+      if (progress.state === "complete") {
+        if (!onReady) throw new Error("Press Get Test Result to accept the six-test result.");
+        await onReady();
+        response = await c.get(`/test/${sessionToken}/result`, {
+          signal, params: { accept_result: true },
+        });
+        break;
+      }
+      if (Date.now() >= deadline) throw new Error("Six-test capture timed out. Repeat the test.");
+      await new Promise<void>((resolve, reject) => {
+        if (signal?.aborted) {
+          reject(new Error("Capture cancelled"));
+          return;
+        }
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(new Error("Capture cancelled"));
+        };
+        const timer = setTimeout(() => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve();
+        }, 200);
+        signal?.addEventListener("abort", onAbort, { once: true });
+      });
+      response = await c.get(`/test/${sessionToken}/result`, { signal });
+    }
+    const { data } = response;
     return {
       testId: data.test_id,
+      sessionToken: data.session_token,
+      passFail: data.pass_fail,
+      fuelType: data.fuel_type,
+      readings: data.readings,
+      capturedAt: data.captured_at,
+      captureSequence: data.capture_sequence,
+    };
+  },
+
+  async getLiveResult(sessionToken: string): Promise<LiveResultResponse | null> {
+    const c = await client();
+    const { data, status } = await c.get(`/test/${sessionToken}/live`, {
+      validateStatus: (code) => code === 200 || code === 202,
+    });
+    if (status === 202) return null;
+    return {
+      state: data.state,
       sessionToken: data.session_token,
       passFail: data.pass_fail,
       fuelType: data.fuel_type,
@@ -192,6 +451,12 @@ export const sidecarClient = {
   async abortTest(sessionToken: string): Promise<void> {
     const c = await client();
     await c.post(`/test/${sessionToken}/abort`);
+  },
+
+  async stopAnalyzer(): Promise<{ status: string; message: string }> {
+    const c = await client();
+    const { data } = await c.post("/api/v1/analyzer/stop");
+    return data;
   },
 
   async capturePhoto(params?: {
@@ -222,10 +487,14 @@ export const sidecarClient = {
     testId: string;
     blob: Blob;
     photoType?: string;
+    irdsEvidence?: Blob;
   }): Promise<{ id: string; sizeBytes: number; capturedAt: string }> {
     const c = await client();
     const form = new FormData();
     form.append("file", params.blob, "photo.jpg");
+    if (params.irdsEvidence) {
+      form.append("irds_evidence", params.irdsEvidence, "irds-evidence.jpg");
+    }
     // Do NOT set Content-Type here — the browser/axios needs to generate the
     // multipart boundary automatically. Setting it manually breaks the upload.
     const { data } = await c.post(
@@ -327,3 +596,8 @@ export const sidecarClient = {
     return data;
   },
 };
+
+function commissioningHeaders(capability: string): Record<string, string> {
+  const session = useAuthStore.getState().token;
+  return { "X-PETC-Commissioning-Token": capability, ...(session ? { Authorization: `Bearer ${session}` } : {}) };
+}
