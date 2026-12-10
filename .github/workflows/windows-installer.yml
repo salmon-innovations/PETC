@@ -1,0 +1,144 @@
+name: Build PETC Windows Installer
+
+on:
+  push:
+    branches: [codex/windows-installer-marilao]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-installer-marilao
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PETC_INSTALLER_VERSION: '0.1.22'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            desktop/renderer/package-lock.json
+      - name: Build x64 installer
+        shell: pwsh
+        run: |
+          python -m pip install -e desktop pyinstaller==6.10.0
+          python desktop/tools/create_windows_icon.py
+          Push-Location desktop/sidecar
+          python -m PyInstaller ../installer/petc_sidecar.spec --distpath dist --workpath build/pyinstaller --noconfirm
+          Pop-Location
+          npm --prefix desktop/renderer ci
+          Push-Location desktop
+          npm ci
+          npm version $env:PETC_INSTALLER_VERSION --no-git-tag-version
+          npm run build
+          npx electron-builder --config installer/electron-builder.yml --win nsis --x64 --publish never
+          Pop-Location
+      - name: Install and smoke test on Windows
+        shell: pwsh
+        run: |
+          $installer = Get-Item "desktop/dist/installer/PETC Desktop-$env:PETC_INSTALLER_VERSION-win-x64.exe"
+          $installDir = Join-Path $env:RUNNER_TEMP 'petc-installed'
+          $setup = Start-Process -FilePath $installer.FullName -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installer exit code $($setup.ExitCode)" }
+          $exe = Get-Item (Join-Path $installDir 'PETC Desktop.exe')
+          $bundledSidecar = Get-Item (Join-Path $installDir 'resources/petc-sidecar/petc.exe')
+          @(
+            'petc.profile=dev'
+            'petc.cloud.url=https://127.0.0.1:18443'
+            'petc.cloud.key=ci-test-key'
+            'petc.expected.center=ci-center'
+            'petc.expected.lane=1'
+            'petc.update.url=https://127.0.0.1:18443/updates'
+          ) | Set-Content -Path (Join-Path $installDir 'petc.properties') -Encoding utf8NoBOM
+          $env:PETC_GOV_MOCK = 'true'
+          $stdout = Join-Path $env:RUNNER_TEMP 'petc-smoke.stdout.log'
+          $stderr = Join-Path $env:RUNNER_TEMP 'petc-smoke.stderr.log'
+          $app = Start-Process -FilePath $exe.FullName -ArgumentList '--remote-debugging-port=19222' -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(75)
+            do {
+              if ($app.HasExited) { throw "PETC Desktop exited with code $($app.ExitCode)" }
+              $healthy = $false
+              try {
+                $health = Invoke-RestMethod http://127.0.0.1:8765/health -TimeoutSec 2
+                $healthy = $health.status -eq 'ok'
+              } catch { Start-Sleep -Seconds 2 }
+            } until ($healthy -or (Get-Date) -ge $deadline)
+            if (-not $healthy) { throw 'Installed sidecar did not become healthy' }
+            @'
+          import assert from 'node:assert/strict';
+          import { setTimeout as pause } from 'node:timers/promises';
+          let page;
+          for (let i = 0; i < 15 && !page; i++) {
+            const targets = await fetch('http://127.0.0.1:19222/json/list').then(r => r.json());
+            page = targets.find(target => target.type === 'page' && target.url.includes('index.html'));
+            if (!page) await pause(1000);
+          }
+          assert.ok(page, 'The installed desktop did not load its renderer');
+          const socket = new WebSocket(page.webSocketDebuggerUrl);
+          const result = await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('Renderer smoke test timed out')), 20_000);
+            socket.addEventListener('error', reject, { once: true });
+            socket.addEventListener('message', event => {
+              const reply = JSON.parse(event.data);
+              if (reply.id !== 1) return;
+              clearTimeout(timer);
+              resolve(reply.result);
+            });
+            socket.addEventListener('open', () => socket.send(JSON.stringify({
+              id: 1,
+              method: 'Runtime.evaluate',
+              params: {
+                expression: `(async () => {
+                  for (let i = 0; i < 15 && !document.getElementById('login-email'); i++) {
+                    await new Promise(resolve => setTimeout(resolve, 500));
+                  }
+                  const loginReady = Boolean(document.getElementById('login-email'));
+                  try {
+                    const response = await fetch('http://127.0.0.1:8765/health');
+                    return { loginReady, health: (await response.json()).status };
+                  } catch (error) {
+                    return { loginReady, error: String(error) };
+                  }
+                })()`,
+                awaitPromise: true,
+                returnByValue: true,
+              },
+            })));
+          }).finally(() => socket.close());
+          assert.deepEqual(result?.result?.value, { loginReady: true, health: 'ok' });
+          console.log('Installed renderer displayed sign-in and reached the bundled sidecar');
+          '@ | node --input-type=module -
+          } finally {
+            if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
+            Get-Process -Name petc -ErrorAction SilentlyContinue | Where-Object Path -eq $bundledSidecar.FullName | Stop-Process -Force
+            if (Test-Path $stdout) { Get-Content $stdout -Tail 40 }
+            if (Test-Path $stderr) { Get-Content $stderr -Tail 40 }
+          }
+      - name: Calculate installer checksum
+        shell: pwsh
+        run: |
+          $installer = Get-Item "desktop/dist/installer/PETC Desktop-$env:PETC_INSTALLER_VERSION-win-x64.exe"
+          $hash = (Get-FileHash -Algorithm SHA256 $installer.FullName).Hash.ToLowerInvariant()
+          "$hash *$($installer.Name)" | Set-Content -Path "$($installer.FullName).sha256" -Encoding utf8NoBOM
+      - uses: actions/upload-artifact@v4
+        with:
+          name: petc-desktop-windows-x64
+          path: |
+            desktop/dist/installer/*-win-x64.exe
+            desktop/dist/installer/*-win-x64.exe.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
