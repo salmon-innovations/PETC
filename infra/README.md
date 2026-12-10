@@ -121,8 +121,8 @@ commissioning requires the configured hardware and the live-operation gates.
 Apply the environment Terraform configuration before deploying the onboarding
 release. It sets the environment-specific LTMS secret namespace and grants the
 application permission to store onboarding passwords there. The UAT worker
-simulates statement email. Live production email also requires a verified
-regional SES sender configured through `invoice_email_sender`.
+simulates statement email. Live production email stays disabled until an
+SMTP provider is configured and integrated.
 
 ## LTMS deployment gates
 

@@ -42,4 +42,4 @@ Past-due invoices alert operators and administrators but do not automatically bl
 
 Invoice finalization queues a statement email to the center's billing contact address. Set or update that address on the center page. The invoice detail shows the current email status. Previously issued invoices and invoices missing an email can be queued there. Definite provider rejections allow a manual retry. Uncertain submissions require checking the provider before any resend.
 
-UAT simulates delivery and records it as simulated. Production email is enabled by supplying a verified regional SES sender and identity ARN through the production Terraform input `invoice_email_sender`. Sending status records acceptance by SES. Recipient delivery and bounce tracking are separate.
+UAT simulates delivery and records it as simulated. Live email stays disabled until an SMTP provider is configured and integrated.

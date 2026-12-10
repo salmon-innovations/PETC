@@ -99,15 +99,6 @@ variable "ltms_jwt_base_url" {
   description = "Production JWT service origin/base URL supplied by LTMS."
 }
 
-variable "invoice_email_sender" {
-  type = object({
-    address      = string
-    identity_arn = string
-  })
-  default     = null
-  description = "Verified regional SES identity and sender address. Enables live postpaid statement email in production."
-}
-
 variable "paymongo_enabled" {
   type        = bool
   default     = false

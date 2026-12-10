@@ -13,7 +13,7 @@ public class InvoiceDeliveryService {
 
     public InvoiceDeliveryService(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
-    Optional<Email> claim() {
+    Optional<UUID> claim() {
         return jdbc.query("""
                 WITH next_invoice AS (
                     SELECT d.invoice_id FROM billing_invoice_delivery d
@@ -24,13 +24,10 @@ public class InvoiceDeliveryService {
                 )
                 UPDATE billing_invoice_delivery d
                 SET status = 'SENDING', attempt_count = attempt_count + 1, updated_at = now()
-                FROM next_invoice n, billing_invoices i
-                WHERE d.invoice_id = n.invoice_id AND i.id = d.invoice_id
-                RETURNING d.invoice_id, d.recipient_email, i.invoice_number, i.center_name_snapshot,
-                          i.total_centavos, i.due_at, i.period_start, i.period_end, i.billing_timezone
-                """, (rs, row) -> new Email(rs.getObject(1, UUID.class), rs.getString(2),
-                rs.getString(3), rs.getString(4), rs.getLong(5), rs.getObject(6, OffsetDateTime.class),
-                rs.getObject(7, OffsetDateTime.class), rs.getObject(8, OffsetDateTime.class), rs.getString(9)))
+                FROM next_invoice n
+                WHERE d.invoice_id = n.invoice_id
+                RETURNING d.invoice_id
+                """, (rs, row) -> rs.getObject(1, UUID.class))
                 .stream().findFirst();
     }
 
@@ -60,7 +57,7 @@ public class InvoiceDeliveryService {
     }
 
     public boolean queue(UUID tenantId, UUID invoiceId) {
-        // Failed means SES definitively rejected the request. A manual retry
+        // Failed means the provider definitively rejected the request. A manual retry
         // can correct the recipient, while accepted/uncertain work stays fixed.
         return jdbc.update("""
                 INSERT INTO billing_invoice_delivery (invoice_id, recipient_email, status)
@@ -74,9 +71,6 @@ public class InvoiceDeliveryService {
     }
 
     enum Outcome { SUBMITTED, SIMULATED, FAILED, UNKNOWN }
-
-    record Email(UUID id, String recipient, String number, String center, long totalCentavos, OffsetDateTime dueAt,
-                 OffsetDateTime periodStart, OffsetDateTime periodEnd, String timezone) {}
 
     public record Delivery(String status, String recipient, int attemptCount, OffsetDateTime updatedAt) {}
 }

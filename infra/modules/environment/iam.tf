@@ -95,23 +95,6 @@ resource "aws_iam_role_policy" "ecs_task_ltms_center_secrets" {
   })
 }
 
-resource "aws_iam_role_policy" "ecs_task_invoice_email" {
-  count = var.environment == "prod" && var.invoice_email_sender != null ? 1 : 0
-  name  = "send-invoice-email"
-  role  = aws_iam_role.ecs_task.id
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = ["ses:SendEmail"]
-      Resource = var.invoice_email_sender.identity_arn
-      Condition = {
-        StringEquals = { "ses:FromAddress" = var.invoice_email_sender.address }
-      }
-    }]
-  })
-}
-
 resource "aws_iam_role" "github_deploy" {
   name = "${local.name}-github-deploy"
   assume_role_policy = jsonencode({

@@ -83,7 +83,6 @@ petc:
   billing:
     finalizer-delay-ms: ${BILLING_FINALIZER_DELAY_MS:60000}
     invoice-email-mode: ${BILLING_INVOICE_EMAIL_MODE:disabled}
-    invoice-email-sender: ${BILLING_INVOICE_EMAIL_SENDER:}
   paymongo:
     enabled: ${PAYMONGO_ENABLED:false}
     base-url: ${PAYMONGO_BASE_URL:https://api.paymongo.com}

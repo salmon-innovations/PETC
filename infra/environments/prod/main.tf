@@ -6,7 +6,6 @@ module "petc" {
   }
 
   environment             = "prod"
-  invoice_email_sender    = var.invoice_email_sender
   aws_region              = "ap-southeast-1"
   vpc_id                  = "vpc-0f273870cd2a0be55"
   public_subnet_ids       = ["subnet-0287e9c1d26c8c24a", "subnet-0ad01e5ebf19c488f"]
