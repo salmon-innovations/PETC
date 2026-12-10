@@ -35,6 +35,15 @@ class IrdsRecordMapperTest {
         assertEquals(100, row.get("hc")); assertEquals(new BigDecimal("0.32"), row.get("co"));
         assertEquals(BigDecimal.ZERO, row.get("opacity"));
     }
+    @Test void mysqlDatetimePrecisionIsStableForDuplicateComparison() throws Exception {
+        var fractional = new IrdsRecordMapper.TrustedMetadata(906L, meta.cecNumber(), meta.petcName(),
+                meta.petcCode(), meta.laneCount(), meta.lane(),
+                Instant.parse("2026-12-11T04:00:00.987Z"), Instant.parse("2026-12-11T04:01:00.123Z"),
+                meta.imageFilename());
+        var row = mapper.map(payload("GAS"), fractional, image).values();
+        assertEquals(Timestamp.valueOf("2026-12-11 12:00:00"), row.get("date_time_validated"));
+        assertEquals(Timestamp.valueOf("2026-12-11 12:01:00"), row.get("date_time_uploaded"));
+    }
     @Test void preflightDoesNotRequireAcceptanceTimeOrCec() throws Exception {
         var pending = new IrdsRecordMapper.TrustedMetadata(null, null, "Center", "3388", "1", "1", null, null, "evidence.jpg");
         assertDoesNotThrow(() -> mapper.preflight(payload("GAS"), pending, image));

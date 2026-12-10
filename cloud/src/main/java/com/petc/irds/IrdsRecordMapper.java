@@ -6,6 +6,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -70,7 +71,9 @@ public final class IrdsRecordMapper {
     }
     private static Timestamp local(Instant instant) {
         if (instant == null) throw new IllegalArgumentException("Missing trusted IRDS timestamp");
-        return Timestamp.valueOf(instant.atZone(MANILA).toLocalDateTime());
+        // IRDS DATETIME columns have second precision. Match the stored value
+        // exactly when a duplicate is reconciled after an uncertain write.
+        return Timestamp.valueOf(instant.atZone(MANILA).toLocalDateTime().truncatedTo(ChronoUnit.SECONDS));
     }
     private static String required(JsonNode node, String field) {
         String value = optional(node, field);
