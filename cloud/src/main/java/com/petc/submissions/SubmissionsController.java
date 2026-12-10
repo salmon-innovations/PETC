@@ -43,7 +43,9 @@ public class SubmissionsController {
         // centerId is retained in the DTO for a compatibility-safe rollout,
         // but the authenticated key is authoritative. A forged/mistaken ID is
         // rejected and never reaches the queue or any future LTMS request.
-        keyValidator.requireMatchingCenter(center, req.centerId());
+        if (req.centerId() != null) {
+            keyValidator.requireMatchingCenter(center, req.centerId());
+        }
         String submissionId = service.enqueue(
                 center.tenantId(), center.laneId(), center.centerId(), req.testId(), req.payload());
         return ResponseEntity.status(HttpStatus.ACCEPTED)
@@ -83,7 +85,7 @@ public class SubmissionsController {
     // ── request / response records ────────────────────────────────────────
 
     record SubmitRequest(
-            @NotBlank String centerId,
+            String centerId,
             @NotBlank String testId,
             @NotNull Map<String, Object> payload
     ) {}
