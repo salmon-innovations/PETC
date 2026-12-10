@@ -53,6 +53,7 @@ petc:
   # LTMS is independently guarded from the legacy registry adapter.  Defaults
   # deliberately permit no LTMS egress in any local/test deployment.
   ltms:
+    onboarding-secret-prefix: ${LTMS_ONBOARDING_SECRET_PREFIX:}
     mode: ${LTMS_MODE:mock}
     outbound-enabled: ${LTMS_OUTBOUND_ENABLED:false}
     # Separate mutation gate: false permits no CEC upload or replacement even
@@ -81,6 +82,8 @@ petc:
     max-attempts: ${SUBMISSION_MAX_ATTEMPTS:5}
   billing:
     finalizer-delay-ms: ${BILLING_FINALIZER_DELAY_MS:60000}
+    invoice-email-mode: ${BILLING_INVOICE_EMAIL_MODE:disabled}
+    invoice-email-sender: ${BILLING_INVOICE_EMAIL_SENDER:}
   paymongo:
     enabled: ${PAYMONGO_ENABLED:false}
     base-url: ${PAYMONGO_BASE_URL:https://api.paymongo.com}

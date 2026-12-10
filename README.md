@@ -433,12 +433,14 @@ rotate or remove it before any production deployment.
 
 ### 2. Create the center
 
-On **Centers**, add a center with a display name and a slug:
+On **Centers**, add a center with a display name and a slug. Add the billing contact name, email, and phone when available. Postpaid statements are emailed to that billing address when email delivery is enabled.
 
 | Field | Example | Notes |
 |---|---|---|
 | Center Name | `Makati ETC` | Shown in the portal |
 | Slug | `makati-etc` | Lowercase, numbers, hyphens; unique; becomes the center's `centerId` |
+
+Select **Set up LTMS credentials now** to enter the LTMS username, password, business ID, and PETC code during registration. The saved password goes to AWS Secrets Manager. LTMS uploads require separate activation. Existing centers can use **LTMS setup** on the center detail page.
 
 Or via the API:
 
@@ -451,38 +453,27 @@ curl -s -X POST http://localhost:3000/api/tenants \
 
 ### 3. Issue an API key
 
-On **Licenses**, select the center and click **Issue**. The key appears once, in
-a yellow box:
-
-```text
-petc_EXAMPLEKEYdoNOTuseTHISvalue0000000000000
-```
+Open the center under **Centers**, then choose **Issue key** on the intended lane under **Lanes**. New centers start with Lane 1.
 
 Download the commissioning file immediately (and store it securely). It
-contains the one-time raw key, center ID, cloud URL, and update channel. Only
+contains the one-time raw key, expected center slug and lane number, cloud URL, and update channel. Only
 the key's bcrypt hash is stored by the cloud, so a lost key cannot be recovered
 — only re-issued.
 
-A center holds **at most one active key**. Issuing a new key automatically
-revokes the previous one, so re-issuing is how you rotate a key; the old key
-starts returning `401` right away.
+Each lane holds **at most one active key**. Use **Rotate key** on that lane to replace it. The previous key starts returning `401` immediately.
 
 ### 4. Point the center's sidecar at the cloud
 
 For a packaged app, select the downloaded commissioning file on first launch.
-For local sidecar development, the equivalent environment variables are:
+For local sidecar development, use the same commissioning file and set its path when starting the sidecar.
 
 ```bash
-PETC_CLOUD_URL=http://localhost:8080 \
-PETC_CENTER_ID=makati-etc \
-PETC_CLOUD_KEY='petc_replace_with_the_issued_key' \
+PETC_CONFIG_PATH=/path/to/petc-makati-etc-lane-1.properties \
 PETC_DATA_DIR=/tmp/petc-mock-data \
 PETC_PORT=8765 \
 PETC_GOV_MOCK=true \
 desktop/.venv/bin/python -m petc.service
 ```
-
-`PETC_CENTER_ID` must match the center's slug from step 2.
 
 Electron spawns its own sidecar and always supplies `PETC_PORT` and
 `PETC_DATA_DIR`. In development it can also load `desktop/petc.properties`. A
@@ -514,7 +505,7 @@ psql postgresql://petc:petc@localhost:5432/petc \
 
 ### Revoking a key
 
-**Revoke** on the Licenses page disables the key immediately; the center's next
+**Revoke** on the lane row disables its key immediately; the lane's next
 request fails with `401`. Revoked rows are retained for audit — revoking is not a
 delete.
 

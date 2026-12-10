@@ -112,10 +112,17 @@ The S3 bucket remains private; CloudFront makes these paths publicly readable.
 The installers contain no center key. On first launch, an operator imports the
 center-specific `petc.properties` downloaded from the portal.
 
-Commissioning files currently set `petc.enforce.hardware=false` so UAT and the
-initial production deployment can run against the government mock before live
-hardware/government commissioning. Change it to `true` before accredited live
-operation; production startup will then fail closed on mock adapters.
+Download the commissioning file from the assigned lane immediately after issuing
+its key. The UAT file allows mock hardware for acceptance testing. Production
+commissioning requires the configured hardware and the live-operation gates.
+
+## Center onboarding and invoice delivery
+
+Apply the environment Terraform configuration before deploying the onboarding
+release. It sets the environment-specific LTMS secret namespace and grants the
+application permission to store onboarding passwords there. The UAT worker
+simulates statement email. Live production email also requires a verified
+regional SES sender configured through `invoice_email_sender`.
 
 ## LTMS deployment gates
 

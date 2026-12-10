@@ -143,6 +143,10 @@ public class LanesController {
     @Transactional
     public IssuedCredentialResponse issueCredential(@PathVariable String tenantId, @PathVariable String laneId) {
         requireLane(tenantId, laneId);
+        var identity = jdbc.queryForObject("""
+                SELECT t.slug, l.lane_number FROM lanes l JOIN tenants t ON l.tenant_id = t.id
+                 WHERE l.id = ?::uuid AND l.tenant_id = ?::uuid FOR UPDATE OF l
+                """, (rs, row) -> new CredentialIdentity(rs.getString(1), rs.getInt(2)), laneId, tenantId);
         jdbc.update("""
                 UPDATE lane_credentials SET active = false, revoked_at = now()
                  WHERE lane_id = ?::uuid AND active = true
@@ -151,7 +155,7 @@ public class LanesController {
         String credentialId = jdbc.queryForObject("""
                 INSERT INTO lane_credentials (lane_id, key_hash) VALUES (?::uuid, ?) RETURNING id::text
                 """, String.class, laneId, encoder.encode(rawKey));
-        return new IssuedCredentialResponse(credentialId, rawKey);
+        return new IssuedCredentialResponse(credentialId, rawKey, identity.centerSlug(), identity.laneNumber());
     }
 
     @DeleteMapping("/api/tenants/{tenantId}/lanes/{laneId}/credentials/{credentialId}")
@@ -223,5 +227,6 @@ public class LanesController {
                                LaneQuotaService.Quota today) {}
     public record CreateLaneRequest(@NotNull @Min(1) Integer laneNumber, @Min(0) Integer dailyUploadLimit) {}
     public record UpdateLaneRequest(Boolean active, @Min(0) Integer dailyUploadLimit) {}
-    public record IssuedCredentialResponse(String id, String rawKey) {}
+    private record CredentialIdentity(String centerSlug, int laneNumber) {}
+    public record IssuedCredentialResponse(String id, String rawKey, String centerSlug, int laneNumber) {}
 }

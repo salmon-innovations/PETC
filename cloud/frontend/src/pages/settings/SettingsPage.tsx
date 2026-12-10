@@ -1,9 +1,9 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import clsx from "clsx";
 import { api } from "../../api/webClient";
 import CentersPage from "../admin/CentersPage";
-import LicensesPage from "../../pages/licensing/LicensesPage";
 import { formatCentavos, parsePesosToCentavos } from "../../utils/money";
 
 interface Settings {
@@ -19,7 +19,6 @@ const SECTIONS = [
   { id: "billing", label: "Billing Defaults" },
   { id: "retries", label: "Retry Policy" },
   { id: "centers", label: "Centers" },
-  { id: "licenses", label: "API Keys" },
   { id: "users", label: "Users & Roles" },
   { id: "it", label: "IT Configuration" },
 ] as const;
@@ -215,7 +214,6 @@ export default function SettingsPage() {
         <div className="flex-1 min-w-0">
           {(section === "billing" || section === "retries") && <BillingAndRetries section={section} />}
           {section === "centers" && <div className="-m-6"><CentersPage /></div>}
-          {section === "licenses" && <div className="-m-6"><LicensesPage /></div>}
           {section === "users" && (
             <Placeholder
               title="Users & Roles"
@@ -224,11 +222,11 @@ export default function SettingsPage() {
             />
           )}
           {section === "it" && (
-            <Placeholder
-              title="IT Configuration"
-              body="Shared LTMS endpoints and operational controls will appear here. Per-center LTMS
-                    onboarding will live on each center's page; passwords will be saved to Secrets Manager."
-            />
+            <section className="bg-white rounded-xl shadow p-5 space-y-2">
+              <h2 className="text-sm font-semibold">LTMS configuration</h2>
+              <p className="text-sm text-gray-600">Shared endpoints and upload controls are set in deployment configuration.</p>
+              <Link to="/centers" className="text-sm text-blue-600 hover:underline">Manage center LTMS credentials</Link>
+            </section>
           )}
         </div>
       </div>

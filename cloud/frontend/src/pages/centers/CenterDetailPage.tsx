@@ -4,6 +4,8 @@ import { useParams, Link } from "react-router-dom";
 import clsx from "clsx";
 import { api } from "../../api/webClient";
 import { formatCentavos, formatDateTime, parsePesosToCentavos } from "../../utils/money";
+import CenterOnboardingPanel from "./CenterOnboardingPanel";
+import { type LaneCredential, laneCommissioningFile } from "./laneCommissioning";
 
 interface WalletDetail {
   tenantId: string;
@@ -50,12 +52,6 @@ interface Lane {
   /** A raw credential is intentionally never returned after issue/rotation. */
   credentialId?: string | null;
   credentialLastUsedAt?: string | null;
-}
-
-interface LaneCredentialResponse {
-  /** Returned only when a credential is issued or rotated. Never persisted by the UI. */
-  id: string;
-  rawKey: string;
 }
 
 interface BillingProfile {
@@ -244,6 +240,8 @@ export default function CenterDetailPage() {
         </div>
         {billingError && <p className="text-xs text-red-600">{billingError}</p>}
       </div>
+
+      <CenterOnboardingPanel key={tenantId} tenantId={tenantId} />
 
       <LaneManagement
         tenantId={tenantId}
@@ -446,7 +444,7 @@ function LaneManagement({
   const [newLimit, setNewLimit] = useState("80");
   const [newLaneNumber, setNewLaneNumber] = useState("");
   const [message, setMessage] = useState<string | null>(null);
-  const [credential, setCredential] = useState<{ laneNumber: number; apiKey: string } | null>(null);
+  const [credential, setCredential] = useState<LaneCredential | null>(null);
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["lanes", tenantId] });
@@ -474,13 +472,13 @@ function LaneManagement({
   });
 
   const issueCredential = useMutation({
+    gcTime: 0,
     mutationFn: (laneId: string) =>
-      api.post<LaneCredentialResponse>(
+      api.post<LaneCredential>(
         `/tenants/${tenantId}/lanes/${laneId}/credentials`
       ).then((r) => r.data),
-    onSuccess: (result, laneId) => {
-      const lane = lanes.find((item) => item.id === laneId);
-      if (lane) setCredential({ laneNumber: lane.laneNumber, apiKey: result.rawKey });
+    onSuccess: (result) => {
+      setCredential(result);
       refresh();
     },
     onError: () => setMessage("Unable to issue the credential. Try again."),
@@ -595,9 +593,8 @@ function LaneManagement({
 
       {credential && (
         <CredentialDialog
-          laneNumber={credential.laneNumber}
-          apiKey={credential.apiKey}
-          onClose={() => setCredential(null)}
+          credential={credential}
+          onClose={() => { setCredential(null); issueCredential.reset(); }}
         />
       )}
     </section>
@@ -688,22 +685,32 @@ function LaneRow({
   );
 }
 
-function CredentialDialog({ laneNumber, apiKey, onClose }: { laneNumber: number; apiKey: string; onClose: () => void }) {
+function CredentialDialog({ credential, onClose }: { credential: LaneCredential; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
-    await navigator.clipboard.writeText(apiKey);
+    await navigator.clipboard.writeText(credential.rawKey);
     setCopied(true);
+  };
+  const download = () => {
+    const { filename, contents } = laneCommissioningFile(credential, window.location.origin);
+    const url = URL.createObjectURL(new Blob([contents], { type: "text/plain;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" role="dialog" aria-modal="true" aria-labelledby="credential-title">
       <div className="w-full max-w-xl rounded-xl bg-white p-6 shadow-xl space-y-4">
         <div>
-          <h2 id="credential-title" className="font-bold text-gray-800">Lane {laneNumber} desktop credential</h2>
-          <p className="mt-1 text-sm text-amber-800">Copy this key now. It will not be shown again.</p>
+          <h2 id="credential-title" className="font-bold text-gray-800">{credential.centerSlug} · Lane {credential.laneNumber}</h2>
+          <p className="mt-1 text-sm text-amber-800">Download the commissioning file or copy the one-time key before closing.</p>
         </div>
-        <code className="block break-all rounded-lg bg-gray-100 p-3 text-xs text-gray-800 select-all">{apiKey}</code>
+        <code className="block break-all rounded-lg bg-gray-100 p-3 text-xs text-gray-800 select-all">{credential.rawKey}</code>
         <div className="flex justify-end gap-3">
+          <button onClick={download} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white">Download commissioning file</button>
           <button onClick={copy} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">
             {copied ? "Copied" : "Copy key"}
           </button>

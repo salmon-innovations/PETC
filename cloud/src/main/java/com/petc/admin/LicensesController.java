@@ -96,7 +96,7 @@ public class LicensesController {
         }
 
         String laneId = jdbc.queryForObject("""
-                SELECT id::text FROM lanes WHERE tenant_id = ? AND lane_number = 1
+                SELECT id::text FROM lanes WHERE tenant_id = ? AND lane_number = 1 FOR UPDATE
                 """, String.class, tenantId);
         jdbc.update("""
                 UPDATE lane_credentials SET active = false, revoked_at = now()

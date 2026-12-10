@@ -1,11 +1,13 @@
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { z } from "zod";
 import clsx from "clsx";
 import { api } from "../../api/webClient";
 import { formatCentavos } from "../../utils/money";
+import { type BillingContact, ContactFields, emptyContact, emptyLtmsSetup, LtmsFields, requestMessage } from "../centers/OnboardingFields";
 
 interface CenterWallet {
   tenantId: string;
@@ -34,6 +36,10 @@ type AddForm = z.infer<typeof addSchema>;
 
 export default function CentersPage() {
   const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [contact, setContact] = useState<BillingContact>(emptyContact);
+  const [ltms, setLtms] = useState(emptyLtmsSetup);
+  const [includeLtms, setIncludeLtms] = useState(false);
 
   const centersQuery = useQuery<Center[]>({
     queryKey: ["centers"],
@@ -48,8 +54,20 @@ export default function CentersPage() {
     useForm<AddForm>({ resolver: zodResolver(addSchema) });
 
   const addMutation = useMutation({
-    mutationFn: (data: AddForm) => api.post("/tenants", data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["centers"] }); reset(); },
+    gcTime: 0,
+    mutationFn: async (data: AddForm) => {
+      try {
+        return (await api.post<Center>("/tenants", { ...data, billingContact: contact, ltms: includeLtms ? ltms : undefined })).data;
+      } catch (e) {
+        throw new Error(requestMessage(e, "Unable to add the center."));
+      }
+    },
+    onSuccess: (center) => {
+      reset();
+      setLtms(emptyLtmsSetup);
+      void qc.invalidateQueries({ queryKey: ["centers"] });
+      navigate(`/centers/${center.id}`);
+    },
   });
 
   if (centersQuery.isPending || walletsQuery.isPending) {
@@ -72,21 +90,37 @@ export default function CentersPage() {
       {/* Add center form */}
       <form
         onSubmit={handleSubmit((v) => addMutation.mutate(v))}
-        className="bg-white rounded-xl shadow p-5 flex gap-4 items-end"
+        className="bg-white rounded-xl shadow p-5 space-y-4"
       >
-        <div className="flex-1">
-          <label className="block text-xs font-medium text-gray-600 mb-1">Center Name</label>
-          <input {...register("name")} placeholder="Makati ETC" className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
-          {errors.name && <p className="mt-0.5 text-xs text-red-600">{errors.name.message}</p>}
+        <div className="grid sm:grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="center-name" className="block text-xs font-medium text-gray-600 mb-1">Center Name</label>
+            <input id="center-name" {...register("name")} placeholder="Makati ETC" className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+            {errors.name && <p className="mt-0.5 text-xs text-red-600">{errors.name.message}</p>}
+          </div>
+          <div>
+            <label htmlFor="center-slug" className="block text-xs font-medium text-gray-600 mb-1">Slug (URL key)</label>
+            <input id="center-slug" {...register("slug")} placeholder="makati-etc" className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+            {errors.slug && <p className="mt-0.5 text-xs text-red-600">{errors.slug.message}</p>}
+          </div>
         </div>
-        <div className="flex-1">
-          <label className="block text-xs font-medium text-gray-600 mb-1">Slug (URL key)</label>
-          <input {...register("slug")} placeholder="makati-etc" className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
-          {errors.slug && <p className="mt-0.5 text-xs text-red-600">{errors.slug.message}</p>}
-        </div>
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-semibold">Billing contact</legend>
+          <ContactFields value={contact} onChange={setContact} />
+        </fieldset>
+        <label className="flex gap-2 text-sm"><input type="checkbox" checked={includeLtms} onChange={(e) => {
+          setIncludeLtms(e.target.checked);
+          if (!e.target.checked) setLtms(emptyLtmsSetup);
+        }} /> Set up LTMS credentials now</label>
+        {includeLtms && <fieldset className="space-y-2">
+          <legend className="text-sm font-semibold">LTMS setup</legend>
+          <p className="text-xs text-gray-600">Use synthetic credentials in UAT. Uploads stay disabled until separately approved.</p>
+          <LtmsFields value={ltms} onChange={setLtms} />
+        </fieldset>}
+        {addMutation.error && <p role="alert" className="text-sm text-red-700">{addMutation.error.message}</p>}
         <button
           type="submit"
-          disabled={isSubmitting}
+          disabled={isSubmitting || addMutation.isPending}
           className="rounded-lg bg-blue-600 px-5 py-2 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
         >
           Add Center

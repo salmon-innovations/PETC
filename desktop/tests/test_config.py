@@ -70,3 +70,23 @@ def test_startup_production_compliance_error_blocks_readiness(monkeypatch, tmp_p
     _config, readiness = _readiness_status({"center_id": "CENTER-1", "lane_number": 1, "active": True, "remaining": 1, "business_date": datetime.now().date().isoformat(), "fetched_at": now}, {"balance_centavos": 100, "charge_per_upload_centavos": 100, "negative": False, "fetched_at": now})
     assert readiness["ready"] is False
     assert "PETC_GOV_MOCK" in readiness["reason"]
+
+
+def test_postpaid_readiness_does_not_require_wallet_balance(monkeypatch, tmp_path: Path):
+    from datetime import datetime, timezone
+    from petc.api.server import _readiness_status, _MANILA
+
+    path = tmp_path / "petc.properties"
+    write_config(cloud_url="http://cloud.test", cloud_key="issued-key",
+                 expected_center="CENTER-1", expected_lane=1, path=path)
+    monkeypatch.setenv("PETC_CONFIG_PATH", str(path))
+    monkeypatch.delenv("PETC_TEST_ALLOW_UNCONFIGURED", raising=False)
+    monkeypatch.delenv("PETC_STARTUP_COMPLIANCE_ERROR", raising=False)
+    now = datetime.now(timezone.utc)
+    lane = {"center_id": "CENTER-1", "lane_number": 1, "active": True, "remaining": 1,
+            "business_date": now.astimezone(_MANILA).date().isoformat(), "fetched_at": now}
+    billing = {"mode": "POSTPAID", "balance_centavos": None,
+               "charge_per_upload_centavos": 8000, "fetched_at": now}
+    assert _readiness_status(lane, billing)[1]["ready"]
+    prepaid = dict(billing, mode="PREPAID", balance_centavos=0)
+    assert not _readiness_status(lane, prepaid)[1]["ready"]

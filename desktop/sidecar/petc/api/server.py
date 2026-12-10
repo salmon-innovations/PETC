@@ -406,6 +406,8 @@ def _commissioning_check(config) -> dict:
         "laneId": profile.lane_id,
         "laneNumber": profile.lane_number,
         "laneActive": profile.active,
+        "billingMode": wallet.mode,
+        "billingCurrentEstimateCentavos": wallet.current_estimate_centavos,
         "walletBalanceCentavos": wallet.balance_centavos,
         "walletChargePerUploadCentavos": wallet.charge_per_upload_centavos,
         "walletLow": wallet.low,

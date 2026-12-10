@@ -150,7 +150,9 @@ export interface CommissioningValidation {
   laneId: string;
   laneNumber: number;
   laneActive: boolean;
-  walletBalanceCentavos: number;
+  billingMode?: "PREPAID" | "POSTPAID";
+  billingCurrentEstimateCentavos?: number | null;
+  walletBalanceCentavos: number | null;
   walletChargePerUploadCentavos: number;
   walletLow: boolean;
   walletNegative: boolean;

@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import LoginPage from "./pages/auth/LoginPage";
 import CentersPage from "./pages/admin/CentersPage";
 import CenterDetailPage from "./pages/centers/CenterDetailPage";
-import LicensesPage from "./pages/licensing/LicensesPage";
 import OperationsDashboard from "./pages/dashboard/OperationsDashboard";
 import SubmissionsPage from "./pages/submissions/SubmissionsPage";
 import SettingsPage from "./pages/settings/SettingsPage";
@@ -32,7 +31,6 @@ const NAV = [
   { to: "/dashboard",   label: "Dashboard" },
   { to: "/submissions", label: "Submissions" },
   { to: "/centers",     label: "Centers" },
-  { to: "/licenses",    label: "API Keys" },
   { to: "/settings",    label: "Settings" },
 ];
 
@@ -99,7 +97,7 @@ export default function App() {
           <Route path="/centers" element={<Protected><CentersPage /></Protected>} />
           <Route path="/centers/:tenantId" element={<Protected><CenterDetailPage /></Protected>} />
           <Route path="/centers/:tenantId/invoices/:invoiceId" element={<Protected><InvoiceDetailPage /></Protected>} />
-          <Route path="/licenses" element={<Protected><LicensesPage /></Protected>} />
+          <Route path="/licenses" element={<Navigate to="/centers" replace />} />
           <Route path="/settings" element={<Protected><SettingsPage /></Protected>} />
           {/* /analytics was the old landing page. Its endpoints were never
               implemented in cloud/src and it 500'd on every load; the dashboard

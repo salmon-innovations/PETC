@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../../api/webClient";
 import { formatCentavos, formatDateTime, parsePesosToCentavos } from "../../utils/money";
+import { requestMessage } from "./OnboardingFields";
 
 interface InvoiceDetail {
   id: string;
@@ -22,6 +23,24 @@ interface InvoiceDetail {
   payments: Array<{ id: string; amount_centavos: number; method: string; external_reference: string; recorded_by: string; paid_at: string }>;
 }
 
+const deliveryLabels = {
+  NOT_QUEUED: "Not queued",
+  MISSING_EMAIL: "Billing email required",
+  QUEUED: "Queued",
+  SENDING: "Submitting",
+  SUBMITTED: "Accepted by email provider",
+  SIMULATED: "Simulated in UAT",
+  FAILED: "Rejected by email provider",
+  UNKNOWN: "Result unknown",
+} as const;
+
+interface InvoiceDelivery {
+  status: keyof typeof deliveryLabels;
+  recipient: string | null;
+  attemptCount: number;
+  updatedAt: string | null;
+}
+
 export default function InvoiceDetailPage() {
   const { tenantId = "", invoiceId = "" } = useParams();
   const qc = useQueryClient();
@@ -32,6 +51,17 @@ export default function InvoiceDetailPage() {
   const { data: invoice } = useQuery<InvoiceDetail>({
     queryKey: ["billing-invoice", tenantId, invoiceId],
     queryFn: () => api.get<InvoiceDetail>(`/admin/billing/centers/${tenantId}/invoices/${invoiceId}`).then((r) => r.data),
+  });
+  const deliveryPath = `/admin/billing/centers/${tenantId}/invoices/${invoiceId}/delivery`;
+  const deliveryKey = ["invoice-delivery", tenantId, invoiceId];
+  const { data: delivery, isError: deliveryError } = useQuery<InvoiceDelivery>({
+    queryKey: deliveryKey,
+    queryFn: () => api.get<InvoiceDelivery>(deliveryPath).then((r) => r.data),
+    refetchInterval: 5000,
+  });
+  const queueEmail = useMutation({
+    mutationFn: () => api.post<InvoiceDelivery>(deliveryPath).then((r) => r.data),
+    onSuccess: (value) => qc.setQueryData(deliveryKey, value),
   });
   const payment = useMutation({
     mutationFn: (amountCentavos: number) => api.post(`/admin/billing/centers/${tenantId}/invoices/${invoiceId}/payments`, {
@@ -61,6 +91,22 @@ export default function InvoiceDetailPage() {
     <section className="bg-white rounded-xl shadow p-5 grid grid-cols-4 gap-4">
       <Metric label="Status" value={invoice.status} /><Metric label="Total" value={formatCentavos(invoice.total_centavos)} /><Metric label="Paid" value={formatCentavos(invoice.amount_paid_centavos)} /><Metric label="Outstanding" value={formatCentavos(outstanding)} />
       <p className="col-span-4 text-xs text-gray-500">Period {formatDateTime(invoice.period_start)} to {formatDateTime(invoice.period_end)} · due {formatDateTime(invoice.due_at)}</p>
+    </section>
+    <section className="bg-white rounded-xl shadow p-5 space-y-2">
+      <h2 className="font-semibold">Statement email</h2>
+      {deliveryError && <p role="alert" className="text-sm text-red-700">Unable to load email status.</p>}
+      {delivery && <>
+        <p className="text-sm">{deliveryLabels[delivery.status]}{delivery.recipient && ` · ${delivery.recipient}`}</p>
+        {delivery.updatedAt && <p className="text-xs text-gray-500">{formatDateTime(delivery.updatedAt)} · {delivery.attemptCount} attempt(s)</p>}
+        {delivery.status === "MISSING_EMAIL" && <Link className="text-sm text-blue-600 hover:underline" to={`/centers/${tenantId}`}>Add the center’s billing email</Link>}
+        {delivery.status === "UNKNOWN" && <p className="text-sm text-amber-800">Check with the email provider before resending to avoid a duplicate.</p>}
+        {invoice.status !== "VOID" && ["NOT_QUEUED", "MISSING_EMAIL", "FAILED"].includes(delivery.status) && (
+          <button type="button" className="block rounded-lg bg-blue-600 px-4 py-2 text-white text-sm disabled:opacity-50" disabled={queueEmail.isPending} onClick={() => queueEmail.mutate()}>
+            {delivery.status === "FAILED" ? "Retry email" : "Queue email"}
+          </button>
+        )}
+        {queueEmail.error && <p role="alert" className="text-sm text-red-700">{requestMessage(queueEmail.error, "Unable to queue the email.")}</p>}
+      </>}
     </section>
     {outstanding > 0 && invoice.status !== "VOID" && <section className="bg-white rounded-xl shadow p-5 space-y-3">
       <h2 className="font-semibold">Record settlement</h2><div className="flex gap-3 items-end">

@@ -39,3 +39,7 @@ Use a separate live webhook URL/secret and live API secret. Set `paymongo_live_m
 Billing periods are half-open Philippine-time windows: day 1 through the start of day 16, then day 16 through the start of the next month. The catch-up scheduler finalizes closed windows containing uninvoiced usage and cannot create two invoices for the same center and period.
 
 Past-due invoices alert operators and administrators but do not automatically block LTMS uploads. A commercial suspension requires an explicit audited operational decision.
+
+Invoice finalization queues a statement email to the center's billing contact address. Set or update that address on the center page. The invoice detail shows the current email status. Previously issued invoices and invoices missing an email can be queued there. Definite provider rejections allow a manual retry. Uncertain submissions require checking the provider before any resend.
+
+UAT simulates delivery and records it as simulated. Production email is enabled by supplying a verified regional SES sender and identity ARN through the production Terraform input `invoice_email_sender`. Sending status records acceptance by SES. Recipient delivery and bounce tracking are separate.
