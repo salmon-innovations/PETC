@@ -6,7 +6,6 @@ directories:
   output: dist/installer
 
 artifactName: "${productName}-${version}-${os}-${arch}.${ext}"
-afterPack: installer/stamp-win-icon.js
 
 # Renderer built bundle
 files:
@@ -54,9 +53,6 @@ dmg:
 
 win:
   icon: build/PETC.ico
-  # No Windows signing certificate is configured. The afterPack hook stamps
-  # the icon without invoking electron-builder's signing toolchain.
-  signAndEditExecutable: false
   target:
     - target: nsis
       arch: [x64]
