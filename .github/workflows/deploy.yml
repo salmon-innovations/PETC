@@ -260,6 +260,9 @@ jobs:
       - name: Upload Windows release
         shell: pwsh
         run: |
+          # The running updater's generic feed requests latest.yml. The
+          # builder emits stable.yml because the installer uses channel stable.
+          Copy-Item desktop/dist/installer/stable.yml desktop/dist/installer/latest.yml -Force
           aws s3 cp desktop/dist/installer "s3://${{ vars.RELEASES_BUCKET }}/downloads/desktop/$env:RELEASE_CHANNEL/" --recursive
           aws cloudfront create-invalidation --distribution-id "${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}" --paths "/downloads/desktop/$env:RELEASE_CHANNEL/*"
 
@@ -309,5 +312,6 @@ jobs:
           npx electron-builder --config installer/electron-builder.yml --mac dmg zip --arm64 --publish never
       - name: Upload macOS release
         run: |
+          cp desktop/dist/installer/stable-mac.yml desktop/dist/installer/latest-mac.yml
           aws s3 cp desktop/dist/installer "s3://${{ vars.RELEASES_BUCKET }}/downloads/desktop/$RELEASE_CHANNEL/" --recursive
           aws cloudfront create-invalidation --distribution-id "${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}" --paths "/downloads/desktop/$RELEASE_CHANNEL/*"
