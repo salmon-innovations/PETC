@@ -10,6 +10,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import com.petc.hardware.HardwareLockFilter;
 
 @Configuration
 @EnableWebSecurity
@@ -23,7 +24,7 @@ public class SecurityConfig {
     }
 
     @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain filterChain(HttpSecurity http, HardwareLockFilter hardwareLockFilter) throws Exception {
         http
             .csrf(csrf -> csrf.disable())
             .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -34,6 +35,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/registry/**").permitAll()
                 .requestMatchers("/api/photos/**").permitAll()
                 .requestMatchers("/api/lanes/me", "/api/lanes/me/quota").permitAll()
+                .requestMatchers("/api/hardware-lock/unlock").permitAll()
                 .requestMatchers("/api/payments/paymongo/webhook").permitAll()
                 .requestMatchers("/api/billing/me", "/api/billing/me/**").permitAll()
                 // EXACT path, never /api/wallet/**: the rest of /api/wallet is
@@ -43,7 +45,8 @@ public class SecurityConfig {
                 .requestMatchers("/api/wallet/me").permitAll()
                 .anyRequest().authenticated()
             )
-            .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
+            .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)
+            .addFilterAfter(hardwareLockFilter, JwtAuthFilter.class);
         return http.build();
     }
 

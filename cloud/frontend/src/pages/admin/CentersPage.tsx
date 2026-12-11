@@ -4,6 +4,8 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Link } from "react-router-dom";
 import { z } from "zod";
 import clsx from "clsx";
+import { motion } from "framer-motion";
+import { Buildings, PlusCircle, ArrowRight } from "@phosphor-icons/react";
 import { api } from "../../api/webClient";
 import { formatCentavos } from "../../utils/money";
 
@@ -44,12 +46,20 @@ export default function CentersPage() {
     queryKey: ["wallet-centers"],
     queryFn: () => api.get<CenterWallet[]>("/wallet/centers").then((r) => r.data),
   });
-  const { register, handleSubmit, reset, formState: { errors, isSubmitting } } =
-    useForm<AddForm>({ resolver: zodResolver(addSchema) });
+
+  const {
+    register,
+    handleSubmit,
+    reset,
+    formState: { errors, isSubmitting },
+  } = useForm<AddForm>({ resolver: zodResolver(addSchema) });
 
   const addMutation = useMutation({
     mutationFn: (data: AddForm) => api.post("/tenants", data),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["centers"] }); reset(); },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["centers"] });
+      reset();
+    },
   });
 
   if (centersQuery.isPending || walletsQuery.isPending) {
@@ -66,81 +76,136 @@ export default function CentersPage() {
   );
 
   return (
-    <div className="max-w-4xl mx-auto p-6 space-y-6">
-      <h1 className="text-xl font-bold text-gray-800">Emission Testing Centers</h1>
+    <div className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+            Emission Testing Centers
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">
+            Register accredited stations and manage wallet balances &amp; lanes
+          </p>
+        </div>
+        <span className="inline-flex items-center gap-1.5 rounded-xl bg-white border border-slate-200 px-3 py-1.5 text-xs font-extrabold text-slate-700 shadow-card">
+          <Buildings size={14} weight="fill" className="text-emerald-600" />
+          <span className="num-display">{centers.length} centers</span>
+        </span>
+      </div>
 
       {/* Add center form */}
-      <form
+      <motion.form
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
         onSubmit={handleSubmit((v) => addMutation.mutate(v))}
-        className="bg-white rounded-xl shadow p-5 flex gap-4 items-end"
+        className="bg-white rounded-2xl border border-slate-200/90 shadow-card p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4 items-end"
       >
-        <div className="flex-1">
-          <label className="block text-xs font-medium text-gray-600 mb-1">Center Name</label>
-          <input {...register("name")} placeholder="Makati ETC" className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
-          {errors.name && <p className="mt-0.5 text-xs text-red-600">{errors.name.message}</p>}
+        <div className="lg:col-span-5">
+          <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-1.5">
+            Center Name
+          </label>
+          <input
+            {...register("name")}
+            placeholder="Makati ETC"
+            className="w-full rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:bg-white focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+          />
+          {errors.name && <p className="mt-1 text-xs font-bold text-red-600">{errors.name.message}</p>}
         </div>
-        <div className="flex-1">
-          <label className="block text-xs font-medium text-gray-600 mb-1">Slug (URL key)</label>
-          <input {...register("slug")} placeholder="makati-etc" className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
-          {errors.slug && <p className="mt-0.5 text-xs text-red-600">{errors.slug.message}</p>}
+        <div className="lg:col-span-4">
+          <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-1.5">
+            Slug (URL key)
+          </label>
+          <input
+            {...register("slug")}
+            placeholder="makati-etc"
+            className="w-full rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-sm font-mono font-semibold text-slate-900 focus:bg-white focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+          />
+          {errors.slug && <p className="mt-1 text-xs font-bold text-red-600">{errors.slug.message}</p>}
         </div>
-        <button
-          type="submit"
-          disabled={isSubmitting}
-          className="rounded-lg bg-blue-600 px-5 py-2 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
-        >
-          Add Center
-        </button>
-      </form>
+        <div className="sm:col-span-2 lg:col-span-3">
+          <motion.button
+            whileHover={{ scale: 1.01 }}
+            whileTap={{ scale: 0.98 }}
+            type="submit"
+            disabled={isSubmitting || addMutation.isPending}
+            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-5 py-2.5 text-white text-sm font-extrabold shadow-sm disabled:opacity-50 transition-all cursor-pointer"
+          >
+            <PlusCircle size={18} weight="bold" />
+            <span>Add Center</span>
+          </motion.button>
+        </div>
+      </motion.form>
 
       {/* Centers table */}
-      <div className="bg-white rounded-xl shadow overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50 border-b text-xs text-gray-500 uppercase tracking-wide">
-            <tr>
-              {["Name", "Slug", "Price / CEC", "Balance", "Active lanes", "Last Sync", ""].map((h) => (
-                <th key={h} className="px-5 py-3 text-left font-semibold">{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y">
-            {centers.map((c) => {
-              const w = walletByTenant[c.id];
-              return (
-                <tr key={c.id} className="hover:bg-gray-50">
-                  <td className="px-5 py-3 font-medium">
-                    <Link to={`/centers/${c.id}`} className="hover:underline">{c.name}</Link>
-                  </td>
-                  <td className="px-5 py-3 font-mono text-gray-500">{c.slug}</td>
-                  <td className="px-5 py-3 text-gray-700">
-                    {w ? formatCentavos(w.chargePerUploadCentavos) : "—"}
-                  </td>
-                  <td className={clsx(
-                    "px-5 py-3 font-medium",
-                    w?.negative ? "text-red-600" : w?.low ? "text-amber-600" : "text-gray-700"
-                  )}>
-                    {w ? formatCentavos(w.balanceCentavos) : "—"}
-                    {w && w.blockedCount > 0 && (
-                      <span className="ml-2 text-xs text-amber-700">{w.blockedCount} held</span>
-                    )}
-                  </td>
-                  <td className="px-5 py-3">{c.activeLaneCount ?? c.activeLicenses}</td>
-                  <td className="px-5 py-3 text-gray-500">
-                    {c.lastSync ? new Date(c.lastSync).toLocaleString() : "Never"}
-                  </td>
-                  <td className="px-5 py-3">
-                    <Link to={`/centers/${c.id}`} className="text-blue-600 hover:underline text-xs">
-                      Manage
-                    </Link>
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-card overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm min-w-[720px]">
+            <thead className="bg-slate-50/90 border-b border-slate-200/80 text-[11px] text-slate-500 uppercase tracking-wider">
+              <tr>
+                {["Name", "Slug", "Price / CEC", "Balance", "Active lanes", "Last Sync", ""].map((h) => (
+                  <th key={h} className="px-5 py-3.5 text-left font-extrabold">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {centers.map((c) => {
+                const w = walletByTenant[c.id];
+                return (
+                  <tr key={c.id} className="hover:bg-slate-50/90 transition-colors">
+                    <td className="px-5 py-3.5 font-bold text-slate-900">
+                      <Link
+                        to={`/centers/${c.id}`}
+                        className="hover:text-emerald-700 transition-colors"
+                      >
+                        {c.name}
+                      </Link>
+                    </td>
+                    <td className="px-5 py-3.5 font-mono text-xs text-slate-500">{c.slug}</td>
+                    <td className="px-5 py-3.5 font-mono font-semibold text-slate-700 num-display">
+                      {w ? formatCentavos(w.chargePerUploadCentavos) : "—"}
+                    </td>
+                    <td
+                      className={clsx(
+                        "px-5 py-3.5 font-black font-mono num-display whitespace-nowrap",
+                        w?.negative ? "text-red-600" : w?.low ? "text-amber-600" : "text-slate-800"
+                      )}
+                    >
+                      {w ? formatCentavos(w.balanceCentavos) : "—"}
+                      {w && w.blockedCount > 0 && (
+                        <span className="ml-2 inline-flex rounded-md bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[11px] font-bold text-amber-800">
+                          {w.blockedCount} held
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-5 py-3.5 font-bold text-slate-700 num-display">
+                      {c.activeLaneCount ?? c.activeLicenses}
+                    </td>
+                    <td className="px-5 py-3.5 text-xs text-slate-500 whitespace-nowrap">
+                      {c.lastSync ? new Date(c.lastSync).toLocaleString() : "Never"}
+                    </td>
+                    <td className="px-5 py-3.5 text-right">
+                      <Link
+                        to={`/centers/${c.id}`}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 px-2.5 py-1 text-xs font-extrabold text-emerald-800 transition-colors"
+                      >
+                        <span>Manage</span>
+                        <ArrowRight size={13} weight="bold" />
+                      </Link>
+                    </td>
+                  </tr>
+                );
+              })}
+              {centers.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="px-5 py-12 text-center text-slate-400 text-sm font-semibold">
+                    No centers yet.
                   </td>
                 </tr>
-              );
-            })}
-            {centers.length === 0 && (
-              <tr><td colSpan={7} className="px-5 py-10 text-center text-gray-400">No centers yet.</td></tr>
-            )}
-          </tbody>
-        </table>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );
@@ -148,13 +213,17 @@ export default function CentersPage() {
 
 function PageStatus({ message, error = false }: { message: string; error?: boolean }) {
   return (
-    <div className="max-w-4xl mx-auto p-6 space-y-6">
-      <h1 className="text-xl font-bold text-gray-800">Emission Testing Centers</h1>
+    <div className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
+      <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+        Emission Testing Centers
+      </h1>
       <div
         role={error ? "alert" : "status"}
-        className={error
-          ? "rounded-xl border border-red-300 bg-red-50 p-5 text-sm text-red-800"
-          : "rounded-xl border border-gray-200 bg-white p-5 text-sm text-gray-600"}
+        className={
+          error
+            ? "rounded-2xl border border-red-200 bg-red-50 p-5 text-sm font-bold text-red-800"
+            : "rounded-2xl border border-slate-200 bg-white p-5 text-sm font-semibold text-slate-600 shadow-card"
+        }
       >
         {message}
       </div>

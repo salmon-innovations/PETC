@@ -13,6 +13,9 @@ export interface CommissioningConfig {
   analyzerBaud?: string;
   camera?: string;
   printer?: string;
+  printerPort?: string;
+  printerBaud?: string;
+  govMock?: string;
   enforceHardware?: string;
 }
 
@@ -75,6 +78,9 @@ export function parseCommissioningFile(contents: string, packaged: boolean): Com
     analyzerBaud: properties["petc.analyzer.baud"],
     camera: properties["petc.camera"],
     printer: properties["petc.printer"],
+    printerPort: properties["petc.printer.port"],
+    printerBaud: properties["petc.printer.baud"],
+    govMock: properties["petc.gov.mock"],
     enforceHardware: properties["petc.enforce.hardware"],
   };
 }

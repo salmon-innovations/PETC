@@ -115,6 +115,9 @@ function commissioningEnvironment(config: CommissioningConfig): NodeJS.ProcessEn
     ...(config.analyzerBaud ? { PETC_ANALYZER_BAUD: config.analyzerBaud } : {}),
     ...(config.camera ? { PETC_CAMERA: config.camera } : {}),
     ...(config.printer ? { PETC_PRINTER: config.printer } : {}),
+    ...(config.printerPort ? { PETC_PRINTER_PORT: config.printerPort } : {}),
+    ...(config.printerBaud ? { PETC_PRINTER_BAUD: config.printerBaud } : {}),
+    ...(config.govMock ? { PETC_GOV_MOCK: config.govMock } : {}),
     ...(config.enforceHardware ? { PETC_ENFORCE_HARDWARE: config.enforceHardware } : {}),
   };
 }

@@ -16,19 +16,22 @@ public class AuthService {
     private final RefreshTokenRepository tokenRepo;
     private final JwtService jwtService;
     private final PasswordEncoder passwordEncoder;
+    private final CenterAccessService centerAccess;
 
     public AuthService(
             UserRepository userRepo,
             SuperAdminUserRepository superAdminRepo,
             RefreshTokenRepository tokenRepo,
             JwtService jwtService,
-            PasswordEncoder passwordEncoder
+            PasswordEncoder passwordEncoder,
+            CenterAccessService centerAccess
     ) {
         this.userRepo = userRepo;
         this.superAdminRepo = superAdminRepo;
         this.tokenRepo = tokenRepo;
         this.jwtService = jwtService;
         this.passwordEncoder = passwordEncoder;
+        this.centerAccess = centerAccess;
     }
 
     /**
@@ -55,7 +58,7 @@ public class AuthService {
 
     @Transactional
     public TokenResponse login(String email, String password, String tenantSlug) {
-        var user = userRepo.findByEmailAndTenantSlug(email, tenantSlug)
+        var user = userRepo.findByEmailAndTenantSlug(email.trim().toLowerCase(), tenantSlug)
                 .orElseThrow(() -> new AuthException("Invalid credentials"));
 
         if (!passwordEncoder.matches(password, user.getPasswordHash())) {
@@ -64,6 +67,7 @@ public class AuthService {
         if (!user.isActive()) {
             throw new AuthException("Account disabled");
         }
+        centerAccess.requireEligible(user.getTenantId());
 
         String primaryRole = user.getPrimaryRole();
         String access = jwtService.generateAccessToken(
@@ -101,6 +105,10 @@ public class AuthService {
 
         var user = userRepo.findById(stored.getUserId())
                 .orElseThrow(() -> new AuthException("User not found"));
+        if (!user.isActive()) {
+            throw new AuthException("Account disabled");
+        }
+        centerAccess.requireEligible(user.getTenantId());
 
         tokenRepo.revoke(stored.getId());
 

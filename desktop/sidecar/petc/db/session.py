@@ -126,6 +126,9 @@ def _seed_default_settings() -> None:
         "analyzer.serial_no": os.environ.get("PETC_ANALYZER_SERIAL_NO", ""),
         "camera.type": os.environ.get("PETC_CAMERA", "mock"),
         "camera.device": os.environ.get("PETC_CAMERA_DEVICE", "0"),
+        "printer.type": os.environ.get("PETC_PRINTER", "mock"),
+        "printer.port": os.environ.get("PETC_PRINTER_PORT", "COM1"),
+        "printer.baud": os.environ.get("PETC_PRINTER_BAUD", "9600"),
     }
     with SessionLocal() as session:
         for key, value in defaults.items():

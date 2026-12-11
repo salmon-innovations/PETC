@@ -53,6 +53,9 @@ dmg:
 
 win:
   icon: build/PETC.ico
+  # The local Windows environment cannot extract Electron Builder's optional
+  # code-signing helper. NSIS still applies the generated PETC.ico icon.
+  signAndEditExecutable: false
   target:
     - target: nsis
       arch: [x64]

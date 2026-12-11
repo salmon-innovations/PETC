@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
+import { Printer, ArrowLeft, CheckCircle } from "@phosphor-icons/react";
 import { api } from "../../api/webClient";
 import { formatCentavos, formatDateTime, parsePesosToCentavos } from "../../utils/money";
 
@@ -29,23 +30,39 @@ export default function InvoiceDetailPage() {
   const [method, setMethod] = useState("BANK_TRANSFER");
   const [reference, setReference] = useState("");
   const [error, setError] = useState<string | null>(null);
+
   const { data: invoice } = useQuery<InvoiceDetail>({
     queryKey: ["billing-invoice", tenantId, invoiceId],
-    queryFn: () => api.get<InvoiceDetail>(`/admin/billing/centers/${tenantId}/invoices/${invoiceId}`).then((r) => r.data),
+    queryFn: () =>
+      api.get<InvoiceDetail>(`/admin/billing/centers/${tenantId}/invoices/${invoiceId}`).then((r) => r.data),
   });
+
   const payment = useMutation({
-    mutationFn: (amountCentavos: number) => api.post(`/admin/billing/centers/${tenantId}/invoices/${invoiceId}/payments`, {
-      amountCentavos, method, externalReference: reference,
-    }),
+    mutationFn: (amountCentavos: number) =>
+      api.post(`/admin/billing/centers/${tenantId}/invoices/${invoiceId}/payments`, {
+        amountCentavos,
+        method,
+        externalReference: reference,
+      }),
     onSuccess: () => {
-      setAmount(""); setReference(""); setError(null);
+      setAmount("");
+      setReference("");
+      setError(null);
       qc.invalidateQueries({ queryKey: ["billing-invoice", tenantId, invoiceId] });
       qc.invalidateQueries({ queryKey: ["billing-invoices", tenantId] });
     },
-    onError: () => setError("Payment could not be recorded. Check the outstanding amount and unique reference."),
+    onError: () =>
+      setError("Payment could not be recorded. Check the outstanding amount and unique reference."),
   });
 
-  if (!invoice) return <div className="p-6">Loading invoice…</div>;
+  if (!invoice) {
+    return (
+      <div className="max-w-5xl mx-auto p-6 text-sm font-semibold text-slate-400">
+        Loading invoice…
+      </div>
+    );
+  }
+
   const outstanding = invoice.total_centavos - invoice.amount_paid_centavos;
   const submit = () => {
     const centavos = parsePesosToCentavos(amount);
@@ -56,25 +73,158 @@ export default function InvoiceDetailPage() {
     payment.mutate(centavos);
   };
 
-  return <div className="max-w-5xl mx-auto p-6 space-y-6">
-    <div className="text-sm flex justify-between"><div><Link to={`/centers/${tenantId}`} className="text-blue-600 hover:underline">Center billing</Link><span className="text-gray-400"> / {invoice.invoice_number}</span></div><button onClick={() => window.print()} className="text-blue-600 hover:underline">Print / save PDF</button></div>
-    <section className="bg-white rounded-xl shadow p-5 grid grid-cols-4 gap-4">
-      <Metric label="Status" value={invoice.status} /><Metric label="Total" value={formatCentavos(invoice.total_centavos)} /><Metric label="Paid" value={formatCentavos(invoice.amount_paid_centavos)} /><Metric label="Outstanding" value={formatCentavos(outstanding)} />
-      <p className="col-span-4 text-xs text-gray-500">Period {formatDateTime(invoice.period_start)} to {formatDateTime(invoice.period_end)} · due {formatDateTime(invoice.due_at)}</p>
-    </section>
-    {outstanding > 0 && invoice.status !== "VOID" && <section className="bg-white rounded-xl shadow p-5 space-y-3">
-      <h2 className="font-semibold">Record settlement</h2><div className="flex gap-3 items-end">
-        <label className="text-xs">Amount (₱)<input value={amount} onChange={(e) => setAmount(e.target.value)} className="block border rounded-lg px-3 py-2 text-sm" /></label>
-        <label className="text-xs">Method<select value={method} onChange={(e) => setMethod(e.target.value)} className="block border rounded-lg px-3 py-2 text-sm"><option>BANK_TRANSFER</option><option>CASH</option><option>CHECK</option><option>OTHER</option></select></label>
-        <label className="text-xs flex-1">Reference<input value={reference} onChange={(e) => setReference(e.target.value)} className="block border rounded-lg px-3 py-2 text-sm w-full" /></label>
-        <button onClick={submit} disabled={payment.isPending} className="bg-blue-600 text-white rounded-lg px-5 py-2 text-sm disabled:opacity-50">Record payment</button>
-      </div>{error && <p className="text-xs text-red-600">{error}</p>}
-    </section>}
-    <section className="bg-white rounded-xl shadow overflow-hidden"><h2 className="font-semibold px-5 py-3 border-b">Accepted CEC detail</h2><table className="w-full text-sm"><thead><tr className="bg-gray-50 text-left text-xs text-gray-500"><th className="px-5 py-2">Test</th><th>CEC</th><th>Accepted</th><th className="px-5 text-right">Charge</th></tr></thead><tbody className="divide-y">{invoice.usage.map((usage) => <tr key={`${usage.submission_id}-${usage.acceptance_seq}`}><td className="px-5 py-3">{usage.test_id}</td><td>{usage.cec_number ?? "—"}</td><td>{formatDateTime(usage.accepted_at)}</td><td className="px-5 text-right">{formatCentavos(usage.amount_centavos)}</td></tr>)}</tbody></table></section>
-    <section className="bg-white rounded-xl shadow overflow-hidden"><h2 className="font-semibold px-5 py-3 border-b">Payment history</h2><table className="w-full text-sm"><tbody className="divide-y">{invoice.payments.map((row) => <tr key={row.id}><td className="px-5 py-3">{row.method}</td><td>{row.external_reference}</td><td>{row.recorded_by}</td><td>{formatDateTime(row.paid_at)}</td><td className="px-5 text-right">{formatCentavos(row.amount_centavos)}</td></tr>)}{invoice.payments.length === 0 && <tr><td className="p-8 text-center text-gray-400">No payments recorded.</td></tr>}</tbody></table></section>
-  </div>;
+  return (
+    <div className="max-w-5xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-sm font-bold">
+          <Link
+            to={`/centers/${tenantId}`}
+            className="inline-flex items-center gap-1 text-emerald-700 hover:text-emerald-800"
+          >
+            <ArrowLeft size={15} weight="bold" />
+            <span>Center billing</span>
+          </Link>
+          <span className="text-slate-400">/</span>
+          <span className="font-mono text-slate-700">{invoice.invoice_number}</span>
+        </div>
+        <button
+          type="button"
+          onClick={() => window.print()}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 px-3.5 py-2 text-xs font-extrabold text-slate-700 shadow-card transition-colors"
+        >
+          <Printer size={15} weight="bold" className="text-emerald-600" />
+          <span>Print / save PDF</span>
+        </button>
+      </div>
+
+      <section className="bg-white rounded-2xl border border-slate-200/90 shadow-card p-5 grid grid-cols-2 md:grid-cols-4 gap-4">
+        <Metric label="Status" value={invoice.status} />
+        <Metric label="Total" value={formatCentavos(invoice.total_centavos)} />
+        <Metric label="Paid" value={formatCentavos(invoice.amount_paid_centavos)} />
+        <Metric label="Outstanding" value={formatCentavos(outstanding)} />
+        <p className="col-span-2 md:col-span-4 pt-3 border-t border-slate-100 text-xs font-semibold text-slate-500">
+          Period {formatDateTime(invoice.period_start)} to {formatDateTime(invoice.period_end)} · due{" "}
+          {formatDateTime(invoice.due_at)}
+        </p>
+      </section>
+
+      {outstanding > 0 && invoice.status !== "VOID" && (
+        <section className="bg-white rounded-2xl border border-slate-200/90 shadow-card p-5 space-y-4">
+          <h2 className="font-black text-sm text-slate-800 flex items-center gap-2">
+            <CheckCircle size={17} weight="fill" className="text-emerald-600" />
+            <span>Record settlement</span>
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+            <label className="lg:col-span-3 text-xs font-extrabold uppercase tracking-wider text-slate-600">
+              Amount (₱)
+              <input
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                className="mt-1 block w-full border border-slate-300 bg-slate-50/70 rounded-xl px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:bg-white focus:border-emerald-500 focus:outline-none"
+              />
+            </label>
+            <label className="lg:col-span-3 text-xs font-extrabold uppercase tracking-wider text-slate-600">
+              Method
+              <select
+                value={method}
+                onChange={(e) => setMethod(e.target.value)}
+                className="mt-1 block w-full border border-slate-300 bg-slate-50/70 rounded-xl px-3.5 py-2.5 text-sm font-bold text-slate-800 focus:bg-white focus:border-emerald-500 focus:outline-none"
+              >
+                <option>BANK_TRANSFER</option>
+                <option>CASH</option>
+                <option>CHECK</option>
+                <option>OTHER</option>
+              </select>
+            </label>
+            <label className="lg:col-span-4 text-xs font-extrabold uppercase tracking-wider text-slate-600">
+              Reference
+              <input
+                value={reference}
+                onChange={(e) => setReference(e.target.value)}
+                className="mt-1 block w-full border border-slate-300 bg-slate-50/70 rounded-xl px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:bg-white focus:border-emerald-500 focus:outline-none"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={submit}
+              disabled={payment.isPending}
+              className="lg:col-span-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl px-4 py-2.5 text-sm font-extrabold shadow-sm disabled:opacity-50 transition-all cursor-pointer"
+            >
+              Record
+            </button>
+          </div>
+          {error && <p className="text-xs font-bold text-red-600">{error}</p>}
+        </section>
+      )}
+
+      <section className="bg-white rounded-2xl border border-slate-200/90 shadow-card overflow-hidden">
+        <h2 className="font-black text-sm text-slate-800 px-5 py-3.5 border-b border-slate-100 bg-slate-50/60">
+          Accepted CEC detail
+        </h2>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm min-w-[540px]">
+            <thead>
+              <tr className="bg-slate-50/90 border-b border-slate-200/80 text-left text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                <th className="px-5 py-3">Test</th>
+                <th className="px-4 py-3">CEC</th>
+                <th className="px-4 py-3">Accepted</th>
+                <th className="px-5 py-3 text-right">Charge</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {invoice.usage.map((usage) => (
+                <tr key={`${usage.submission_id}-${usage.acceptance_seq}`} className="hover:bg-slate-50/80">
+                  <td className="px-5 py-3 font-mono text-xs font-bold text-slate-900">{usage.test_id}</td>
+                  <td className="px-4 py-3 font-mono text-xs text-slate-600">{usage.cec_number ?? "—"}</td>
+                  <td className="px-4 py-3 text-xs text-slate-500">{formatDateTime(usage.accepted_at)}</td>
+                  <td className="px-5 py-3 text-right font-mono font-bold text-slate-800 num-display">
+                    {formatCentavos(usage.amount_centavos)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="bg-white rounded-2xl border border-slate-200/90 shadow-card overflow-hidden">
+        <h2 className="font-black text-sm text-slate-800 px-5 py-3.5 border-b border-slate-100 bg-slate-50/60">
+          Payment history
+        </h2>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm min-w-[540px]">
+            <tbody className="divide-y divide-slate-100">
+              {invoice.payments.map((row) => (
+                <tr key={row.id} className="hover:bg-slate-50/80">
+                  <td className="px-5 py-3 font-bold text-slate-800">{row.method}</td>
+                  <td className="px-4 py-3 font-mono text-xs text-slate-600">{row.external_reference}</td>
+                  <td className="px-4 py-3 text-xs text-slate-500">{row.recorded_by}</td>
+                  <td className="px-4 py-3 text-xs text-slate-500">{formatDateTime(row.paid_at)}</td>
+                  <td className="px-5 py-3 text-right font-mono font-black text-emerald-700 num-display">
+                    {formatCentavos(row.amount_centavos)}
+                  </td>
+                </tr>
+              ))}
+              {invoice.payments.length === 0 && (
+                <tr>
+                  <td className="p-8 text-center text-slate-400 text-xs font-semibold">
+                    No payments recorded.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
 }
 
 function Metric({ label, value }: { label: string; value: string }) {
-  return <div><p className="text-xs uppercase text-gray-500">{label}</p><p className="text-lg font-semibold">{value}</p></div>;
+  return (
+    <div>
+      <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">{label}</p>
+      <p className="text-lg font-black text-slate-900 num-display mt-1">{value}</p>
+    </div>
+  );
 }

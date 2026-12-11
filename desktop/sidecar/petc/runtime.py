@@ -64,7 +64,7 @@ class RuntimeConfig:
     cloud_key: str
 
 
-def validate_desktop_startup_config(config: dict) -> RuntimeConfig:
+def validate_desktop_startup_config(config: dict, *, check_hardware: bool = True) -> RuntimeConfig:
     runtime = RuntimeConfig(
         profile=profile(str(config.get("profile", "")) or None),
         analyzer=str(config.get("analyzer", "")),
@@ -80,7 +80,7 @@ def validate_desktop_startup_config(config: dict) -> RuntimeConfig:
         return runtime
 
     errors: list[str] = []
-    if runtime.enforce_hardware:
+    if check_hardware and runtime.enforce_hardware:
         if runtime.gov_mock:
             errors.append("PETC_GOV_MOCK must be false")
         if runtime.analyzer == "mock":

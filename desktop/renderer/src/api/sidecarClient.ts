@@ -203,6 +203,12 @@ export interface CameraInfo {
   resolution: string;
 }
 
+export interface PrinterSettings {
+  type: "mock" | "serial_escpos";
+  port: string;
+  baud: number;
+}
+
 export interface BillingSummary {
   mode: "PREPAID" | "POSTPAID";
   chargePerUploadCentavos: number;
@@ -315,6 +321,12 @@ export const sidecarClient = {
       expected_center: params.expectedCenter, expected_lane: params.expectedLane, confirmed: true,
     }, { headers: commissioningHeaders(token) });
     return data as { saved: boolean; validation: CommissioningValidation };
+  },
+
+  async unlockHardware(unlockKey: string): Promise<void> {
+    const c = await client();
+    const token = await window.petcBridge.getCommissioningToken();
+    await c.post("/hardware-lock/unlock", { unlock_key: unlockKey }, { headers: commissioningHeaders(token) });
   },
 
   async getBillingSummary(): Promise<BillingSummary> {
@@ -593,6 +605,18 @@ export const sidecarClient = {
   async updateCameraSettings(settings: CameraSettings): Promise<{ applied: boolean }> {
     const c = await client();
     const { data } = await c.put("/api/v1/settings/camera", settings);
+    return data;
+  },
+
+  async getPrinterSettings(): Promise<PrinterSettings> {
+    const c = await client();
+    const { data } = await c.get("/api/v1/settings/printer");
+    return data;
+  },
+
+  async updatePrinterSettings(settings: PrinterSettings): Promise<{ applied: boolean; online: boolean }> {
+    const c = await client();
+    const { data } = await c.put("/api/v1/settings/printer", settings);
     return data;
   },
 };
