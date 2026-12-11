@@ -113,7 +113,7 @@ export function GasLivePanel({
             <span className="rounded-xl border border-emerald-500/60 bg-emerald-500/10 px-4 py-2 text-sm font-bold text-emerald-300 animate-pulse">SAMPLING</span>
           ) : null}
           <span className="rounded-xl border border-slate-700 bg-slate-800/60 px-4 py-2 text-sm font-semibold text-slate-300">GAS</span>
-          {simulated && <span className="text-xs text-slate-400 font-medium">Mock analyzer selected.</span>}
+          {simulated && <span className="text-xs text-slate-400 font-medium">Simulation analyzer selected.</span>}
         </div>
       </header>
 

@@ -53,7 +53,7 @@ type Step = "idle" | "running" | "photo_capture" | "done" | "error";
 
 function analyzerSourceLabel(type: string, fuelType: string, port: string): string {
   const brandByType: Record<string, string> = {
-    mock: "Mock analyzer",
+    mock: "Simulation analyzer",
     cartesykj: "CARTESYKJ",
     cartesykj_gas: "CARTESYKJ",
     cartesykj_diesel: "CARTESYKJ",
@@ -71,7 +71,7 @@ function analyzerSourceLabel(type: string, fuelType: string, port: string): stri
   };
   const brand = brandByType[type] ?? type;
   if (type === "mock") {
-    return fuelType === "DIESEL" ? "Mock analyzer - six-test demonstration" : "Mock analyzer - gas emission sampling";
+    return fuelType === "DIESEL" ? "Simulation analyzer - six-test demonstration" : "Simulation analyzer - gas emission sampling";
   }
   const adapter = fuelType === "DIESEL" ? "Diesel Opacimeter" : "Gas Analyzer";
   return `${brand} / ${adapter} / ${port}`;
@@ -599,7 +599,7 @@ export default function RunTestPage() {
                 />
               </div>
               <span className="text-xs font-bold text-slate-700">
-                {isMock ? "Analyzer (Mock)" : "Analyzer"}
+                {isMock ? "Analyzer (Simulation)" : "Analyzer"}
               </span>
             </div>
 

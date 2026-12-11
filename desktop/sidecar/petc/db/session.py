@@ -143,6 +143,15 @@ def _seed_dev_operator() -> None:
     with SessionLocal() as session:
         existing = session.get(User, "op1")
         if existing is not None:
+            # Clear only the exact demonstration values from older installs.
+            if existing.full_name == "Mock PETC Operator":
+                existing.full_name = "PETC Operator"
+            if existing.tesda_cert_no == "TESDA-MOCK-001":
+                existing.tesda_cert_no = None
+            if existing.certification_no == "PETC-CERT-MOCK":
+                existing.certification_no = None
+            if session.is_modified(existing):
+                session.commit()
             return
         try:
             from passlib.context import CryptContext  # type: ignore
@@ -154,10 +163,10 @@ def _seed_dev_operator() -> None:
                 id="op1",
                 email="operator@petc.local",
                 password_hash=password_hash,
-                full_name="Mock PETC Operator",
+                full_name="PETC Operator",
                 role="operator",
-                tesda_cert_no="TESDA-MOCK-001",
-                certification_no="PETC-CERT-MOCK",
+                tesda_cert_no=None,
+                certification_no=None,
             )
         )
         session.commit()

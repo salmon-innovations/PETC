@@ -8,7 +8,7 @@ export type CameraStreamHandle = {
   captureBlob: (quality?: number) => Promise<Blob | null>;
   /** Grab the current frame as a data URL for instant review. */
   captureDataUrl: (quality?: number) => Promise<string | null>;
-  /** Four sequential, digitally zoomed frames; only the first is user-visible. */
+  /** Four sequential views; the full-frame view is user-visible. */
   captureVerificationSet: () => Promise<{ visible: Blob; composite: Blob } | null>;
 };
 
@@ -141,7 +141,7 @@ export const CameraStream = forwardRef<CameraStreamHandle, CameraStreamProps>(
             tileCtx.fillStyle = "#ffffff";
             tileCtx.fillText(watermarkText, 25, tileHeight - 26);
           }
-          if (index === 0) visible = await jpegBlob(tile, 0.9);
+          if (index === VERIFICATION_ZOOMS.length - 1) visible = await jpegBlob(tile, 0.9);
           compositeCtx.drawImage(tile, (index % 2) * tileWidth,
             Math.floor(index / 2) * tileHeight);
           compositeCtx.fillStyle = "rgba(0, 0, 0, 0.65)";

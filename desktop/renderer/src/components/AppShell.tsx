@@ -130,7 +130,7 @@ export default function AppShell() {
   const isMock = analyzerSettings?.type === "mock" || !analyzerSettings;
   const isAnalyzerReady = (status?.analyzerConnected ?? false) || isMock;
 
-  const displayName = user?.fullName || "Mock PETC Operator";
+  const displayName = user?.fullName || "PETC Operator";
   const displayRole = user?.role || "operator";
 
   const currentRouteMeta = ROUTE_INFO[location.pathname] || {
@@ -274,7 +274,7 @@ export default function AppShell() {
                     )}
                   />
                   <span className={isAnalyzerReady ? "text-emerald-400" : "text-red-400"}>
-                    {isAnalyzerReady ? (isMock ? "Mock Ready" : "Connected") : "Offline"}
+                    {isAnalyzerReady ? (isMock ? "Simulation Ready" : "Connected") : "Offline"}
                   </span>
                 </div>
               </div>

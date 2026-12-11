@@ -124,7 +124,7 @@ export default function ProfilePage() {
   const { user, logout, updateProfile, changePassword, updateAvatar } = useAuthStore();
   const navigate = useNavigate();
 
-  const displayName  = user?.fullName  || "Mock PETC Operator";
+  const displayName  = user?.fullName  || "PETC Operator";
   const displayEmail = user?.email     || "operator@petc.local";
   const displayRole  = user?.role      || "operator";
 

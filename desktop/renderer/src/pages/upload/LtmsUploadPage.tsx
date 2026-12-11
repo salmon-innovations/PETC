@@ -262,8 +262,8 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
   const user = useAuthStore((state) => state.user);
   const [technician, setTechnician] = useState<TechnicianForm>({
     technicianName: user?.fullName ?? "Operator",
-    tesdaCertNo: user?.tesdaCertNo ?? "TESDA-MOCK-001",
-    certificationNo: user?.certificationNo ?? "PETC-CERT-MOCK",
+    tesdaCertNo: user?.tesdaCertNo ?? "",
+    certificationNo: user?.certificationNo ?? "",
   });
   const [lookup, setLookup] = useState<VehicleLookupResponse | null>(null);
 
