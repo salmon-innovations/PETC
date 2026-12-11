@@ -52,7 +52,8 @@ export default function CenterOnboardingPanel({ tenantId }: { tenantId: string }
     queryKey: ltmsKey,
     queryFn: async () => {
       try {
-        return (await api.get<LtmsStatus>(ltmsPath)).data;
+        const response = await api.get<LtmsStatus>(ltmsPath);
+        return response.status === 204 ? null : response.data;
       } catch (e) {
         if (isAxiosError(e) && e.response?.status === 404) return null;
         throw e;
@@ -73,7 +74,14 @@ export default function CenterOnboardingPanel({ tenantId }: { tenantId: string }
     gcTime: 0,
     mutationFn: async () => {
       try {
-        return (await api.post<LtmsStatus>(`${ltmsPath}/onboarding`, ltmsDraft)).data;
+        return (await api.put<LtmsStatus>(ltmsPath, {
+          ltmsUsername: ltmsDraft.username,
+          ltmsBusinessId: ltmsDraft.businessId,
+          petcCode: ltmsDraft.petcCode,
+          passwordSecretReference: ltmsDraft.secretReference,
+          environment: "PRODUCTION",
+          enabled: false,
+        })).data;
       } catch (e) {
         throw new Error(requestMessage(e, "Unable to set up LTMS."));
       }
@@ -218,7 +226,7 @@ export default function CenterOnboardingPanel({ tenantId }: { tenantId: string }
               }}
             >
               <p className="text-xs font-medium text-slate-500">
-                Use synthetic credentials in UAT. Uploads stay disabled until separately approved.
+                Store the LTMS password in the approved secret store first, then enter its reference here. Uploads stay disabled until separately approved.
               </p>
               <LtmsFields value={ltmsDraft} onChange={setLtmsDraft} />
               <div className="flex flex-wrap items-center gap-3">
