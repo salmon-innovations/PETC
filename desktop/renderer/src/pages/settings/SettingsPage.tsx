@@ -17,11 +17,11 @@ import {
   Info,
   PlugsConnected,
   Printer,
+  Power,
   ShieldCheck,
   Sliders,
-  CheckCircle,
 } from "@phosphor-icons/react";
-import { sidecarClient, type AnalyzerSettings, type AnalyzerType } from "../../api/sidecarClient";
+import { sidecarClient, type AnalyzerSettings, type AnalyzerType, type PrinterSettings } from "../../api/sidecarClient";
 import { triggerAlert } from "../../store/alertStore";
 
 interface AnalyzerOption {
@@ -139,9 +139,12 @@ export default function SettingsPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-8 space-y-6">
+          <HardwareUnlockSection />
           <AnalyzerHardwareSection />
           <CameraHardwareSection />
+          <PrinterHardwareSection />
           <CommissioningSection />
+          <WorkstationPowerSection />
         </div>
 
         <div className="lg:col-span-4 space-y-6">
@@ -151,6 +154,41 @@ export default function SettingsPage() {
       </div>
     </motion.div>
   );
+}
+
+function HardwareUnlockSection() {
+  const queryClient = useQueryClient();
+  const [unlockKey, setUnlockKey] = useState("");
+  const unlock = useMutation({
+    mutationFn: () => sidecarClient.unlockHardware(unlockKey),
+    onSuccess: async () => { setUnlockKey(""); await queryClient.invalidateQueries({ queryKey: ["sidecar-status"] }); triggerAlert.success("Hardware lock removed", "This workstation is approved for this lane."); },
+    onError: () => triggerAlert.error("Unlock failed", "The support unlock key is invalid, expired, or already used."),
+  });
+  return <section className="rounded-2xl border border-orange-200 bg-orange-50 p-5 space-y-3"><div><h2 className="font-bold text-slate-900">Hardware lock recovery</h2><p className="text-sm text-slate-600">An administrator or technical support must generate the one-time weekly key in the PETC portal.</p></div><div className="flex flex-wrap gap-2"><input type="password" autoComplete="one-time-code" value={unlockKey} onChange={(event) => setUnlockKey(event.target.value)} placeholder="Hardware unlock key" className="min-w-64 flex-1 rounded-xl border border-orange-200 bg-white px-3 py-2 text-sm" /><button type="button" disabled={!unlockKey || unlock.isPending} onClick={() => unlock.mutate()} className="rounded-xl bg-orange-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{unlock.isPending ? "Unlocking…" : "Unlock workstation"}</button></div></section>;
+}
+
+function WorkstationPowerSection() {
+  const [pending, setPending] = useState<"restart" | "shutdown" | null>(null);
+  const run = async (action: "restart" | "shutdown") => {
+    const label = action === "restart" ? "restart" : "shut down";
+    if (!window.confirm(`Do you want to ${label} this PETC workstation? Windows will continue in 5 seconds.`)) return;
+    setPending(action);
+    try {
+      await window.petcBridge.requestPower(action);
+      triggerAlert.success(`Workstation ${action} scheduled`, `Windows will ${label} in 5 seconds.`);
+    } catch (error) {
+      triggerAlert.error("Power action unavailable", error instanceof Error ? error.message : "Could not request a Windows power action.");
+    } finally {
+      setPending(null);
+    }
+  };
+
+  return <Panel icon={<Power size={24} weight="fill" />} title="Workstation Power" subtitle="Use these controls when PETC Desktop is running in kiosk mode.">
+    <div className="flex flex-wrap gap-3">
+      <button type="button" disabled={pending !== null} onClick={() => void run("restart")} className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-50">{pending === "restart" ? "Restarting..." : "Restart Windows"}</button>
+      <button type="button" disabled={pending !== null} onClick={() => void run("shutdown")} className="rounded-xl border border-red-300 bg-white px-4 py-2.5 text-sm font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">{pending === "shutdown" ? "Shutting down..." : "Shut down Windows"}</button>
+    </div>
+  </Panel>;
 }
 
 function AnalyzerHardwareSection() {
@@ -386,19 +424,64 @@ function AnalyzerHardwareSection() {
 }
 
 function CameraHardwareSection() {
+  const queryClient = useQueryClient();
+  const { data: saved } = useQuery({ queryKey: ["camera-settings"], queryFn: sidecarClient.getCameraSettings });
+  const [type, setType] = useState<"mock" | "opencv">("mock");
+  const [device, setDevice] = useState(0);
+  useEffect(() => { if (saved) { setType(saved.type); setDevice(saved.device); } }, [saved]);
+  const save = useMutation({
+    mutationFn: () => sidecarClient.updateCameraSettings({ type, device }),
+    onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: ["sidecar-status"] }); triggerAlert.success("Camera connected", "The camera configuration was saved."); },
+    onError: () => triggerAlert.error("Camera unavailable", "Check the camera cable and Windows camera permission, then try again."),
+  });
+  const scan = useMutation({
+    mutationFn: sidecarClient.scanCameras,
+    onSuccess: (result) => {
+      const count = result.cameras.length;
+      triggerAlert.success("Camera scan complete", count ? `${count} usable camera${count === 1 ? "" : "s"} found.` : "No usable OpenCV camera was found. Check Device Manager and Windows privacy permissions.");
+    },
+    onError: () => triggerAlert.error("Camera scan failed", "Windows camera discovery could not be completed. Check the camera driver and permission settings."),
+  });
   return (
     <Panel icon={<Camera size={24} weight="fill" />} title="Camera Verification" subtitle="Camera access is used for automated license plate and vehicle photo capture.">
       <div className="space-y-3">
-        <p className="text-base text-slate-600 font-medium leading-relaxed">
-          Verify live camera targeting HUD on the Run Test page. Operating system camera permissions and preferred video devices persist automatically.
-        </p>
-        <div className="flex items-center gap-2 text-xs font-bold text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-lg border border-emerald-200 w-fit">
-          <CheckCircle size={16} weight="fill" />
-          <span>Camera Service Active</span>
-        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Field label="Adapter"><select value={type} onChange={(event) => setType(event.target.value as "mock" | "opencv")} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-semibold"><option value="opencv">Windows camera (OpenCV)</option><option value="mock">Mock camera (demo only)</option></select></Field><Field label="Windows camera index"><input type="number" min="0" value={device} disabled={type === "mock"} onChange={(event) => setDevice(Math.max(0, Number(event.target.value) || 0))} placeholder="0" className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-semibold disabled:bg-slate-100" /></Field></div>
+        {type === "opencv" && <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3"><div className="flex flex-wrap items-center gap-3"><button type="button" onClick={() => scan.mutate()} disabled={scan.isPending} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-700 disabled:opacity-50"><ArrowsClockwise size={16} weight="bold" className={scan.isPending ? "animate-spin" : ""} />{scan.isPending ? "Scanning cameras..." : "Scan Camera"}</button><p className="text-xs text-slate-600">Scan reads Windows Device Manager and tests OpenCV camera indices. Cameras use an index, not a COM port.</p></div>{scan.data?.cameras.length ? <Field label="Detected usable camera"><select value={device} onChange={(event) => setDevice(Number(event.target.value))} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold">{scan.data.cameras.map((camera) => <option key={camera.index} value={camera.index}>{camera.label} ({camera.resolution})</option>)}</select></Field> : null}{scan.data?.device_manager.length ? <div><p className="mb-1 text-xs font-bold text-slate-700">Windows Device Manager cameras</p><ul className="space-y-1 text-xs text-slate-600">{scan.data.device_manager.map((camera) => <li key={camera.instance_id || camera.name} className="rounded bg-white px-2 py-1"><span className="font-semibold text-slate-800">{camera.name}</span> — {camera.status}</li>)}</ul></div> : null}</div>}
+        <button type="button" onClick={() => save.mutate()} disabled={save.isPending} className="rounded-xl bg-blue-600 px-4 py-2.5 font-bold text-white hover:bg-blue-700 disabled:opacity-50">{save.isPending ? "Testing camera..." : "Save & Test Camera"}</button>
       </div>
     </Panel>
   );
+}
+
+function PrinterHardwareSection() {
+  const queryClient = useQueryClient();
+  const { data: saved } = useQuery({ queryKey: ["printer-settings"], queryFn: sidecarClient.getPrinterSettings });
+  const [form, setForm] = useState<PrinterSettings | null>(null);
+  useEffect(() => { if (saved && form === null) setForm(saved); }, [saved, form]);
+  const save = useMutation({
+    mutationFn: (settings: PrinterSettings) => sidecarClient.updatePrinterSettings(settings),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["sidecar-status"] });
+      await queryClient.invalidateQueries({ queryKey: ["printer-settings"] });
+      triggerAlert.success("Printer connected", "The thermal printer configuration was saved.");
+    },
+    onError: () => triggerAlert.error("Printer unavailable", "Check the printer cable, COM port, and baud rate, then try again."),
+  });
+  const scan = useMutation({
+    mutationFn: sidecarClient.scanPrinters,
+    onSuccess: (ports) => triggerAlert.success("Printer scan complete", ports.length ? `${ports.length} Windows COM port${ports.length === 1 ? "" : "s"} found.` : "No COM ports were found in Windows Device Manager."),
+    onError: () => triggerAlert.error("Printer scan failed", "Windows COM port discovery could not be completed."),
+  });
+  if (!form) return <Panel icon={<Printer size={24} weight="fill" />} title="Thermal Printer" subtitle="Loading printer configuration..."><div className="h-12 rounded-xl bg-slate-100 animate-pulse" /></Panel>;
+  return <Panel icon={<Printer size={24} weight="fill" />} title="Thermal Printer" subtitle="Type the actual serial COM port, or scan Windows Device Manager and choose a detected port.">
+    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+      <Field label="Adapter"><select value={form.type} onChange={(event) => setForm({ ...form, type: event.target.value as PrinterSettings["type"] })} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-semibold"><option value="serial_escpos">Serial ESC/POS thermal printer</option><option value="mock">Mock printer (demo only)</option></select></Field>
+      <Field label="COM Port"><input value={form.port} disabled={form.type === "mock"} onChange={(event) => setForm({ ...form, port: event.target.value.toUpperCase().replace(/\s/g, "") })} placeholder="COM4" spellCheck={false} className="w-full rounded-xl border border-slate-300 px-3 py-2.5 font-mono font-semibold uppercase disabled:bg-slate-100" /></Field>
+      <Field label="Baud Rate"><input type="number" min="1" value={form.baud} disabled={form.type === "mock"} onChange={(event) => setForm({ ...form, baud: Number(event.target.value) })} className="w-full rounded-xl border border-slate-300 px-3 py-2.5 font-semibold disabled:bg-slate-100" /></Field>
+    </div>
+    {form.type === "serial_escpos" && <div className="mt-3 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3"><div className="flex flex-wrap items-center gap-3"><button type="button" onClick={() => scan.mutate()} disabled={scan.isPending} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-700 disabled:opacity-50"><ArrowsClockwise size={16} weight="bold" className={scan.isPending ? "animate-spin" : ""} />{scan.isPending ? "Scanning ports..." : "Scan Printer"}</button><p className="text-xs text-slate-600">Scanning lists Device Manager COM ports without opening or interrupting the printer.</p></div>{scan.data?.length ? <Field label="Detected Windows COM ports"><select defaultValue="" onChange={(event) => { if (event.target.value) setForm({ ...form, port: event.target.value }); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold"><option value="" disabled>Select a detected port (optional)</option>{scan.data.map((port) => <option key={port.device} value={port.device}>{port.device} — {port.description || "Windows serial device"}{port.manufacturer ? ` (${port.manufacturer})` : ""}</option>)}</select></Field> : null}</div>}
+    <button type="button" onClick={() => save.mutate(form)} disabled={save.isPending} className="mt-4 rounded-xl bg-blue-600 px-4 py-2.5 font-bold text-white hover:bg-blue-700 disabled:opacity-50">{save.isPending ? "Testing printer..." : "Save & Test Printer"}</button>
+  </Panel>;
 }
 
 function CommissioningSection() {

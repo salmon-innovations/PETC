@@ -2,8 +2,21 @@ import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import clsx from "clsx";
+import { motion } from "framer-motion";
+import {
+  Wallet,
+  ArrowsClockwise,
+  Buildings,
+  UsersThree,
+  Cpu,
+  CheckCircle,
+  WarningCircle,
+  FloppyDisk,
+  ArrowRight,
+} from "@phosphor-icons/react";
 import { api } from "../../api/webClient";
 import CentersPage from "../admin/CentersPage";
+import CenterUsersPage from "../admin/CenterUsersPage";
 import { formatCentavos, parsePesosToCentavos } from "../../utils/money";
 
 interface Settings {
@@ -16,35 +29,23 @@ interface Settings {
 }
 
 const SECTIONS = [
-  { id: "billing", label: "Billing Defaults" },
-  { id: "retries", label: "Retry Policy" },
-  { id: "centers", label: "Centers" },
-  { id: "users", label: "Users & Roles" },
-  { id: "it", label: "IT Configuration" },
+  { id: "billing", label: "Billing Defaults", Icon: Wallet },
+  { id: "retries", label: "Retry Policy", Icon: ArrowsClockwise },
+  { id: "centers", label: "Centers", Icon: Buildings },
+  { id: "users", label: "Users & Roles", Icon: UsersThree },
+  { id: "it", label: "IT Configuration", Icon: Cpu },
 ] as const;
 
 type SectionId = (typeof SECTIONS)[number]["id"];
 
 function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-start gap-4 py-3 border-b last:border-0">
-      <div className="w-64 shrink-0">
-        <p className="text-sm font-medium text-gray-700">{label}</p>
-        {hint && <p className="text-xs text-gray-500 mt-0.5">{hint}</p>}
+    <div className="flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-5 py-4 border-b border-slate-100 last:border-0">
+      <div className="sm:w-64 shrink-0">
+        <p className="text-sm font-bold text-slate-800">{label}</p>
+        {hint && <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">{hint}</p>}
       </div>
-      <div className="flex-1">{children}</div>
-    </div>
-  );
-}
-
-function Placeholder({ title, body }: { title: string; body: string }) {
-  return (
-    <div className="bg-white rounded-xl shadow p-8 text-center">
-      <p className="text-sm font-medium text-gray-600">{title}</p>
-      <p className="mt-2 text-xs text-gray-500 max-w-md mx-auto">{body}</p>
-      <span className="inline-block mt-3 rounded-full bg-gray-100 px-3 py-1 text-xs text-gray-500">
-        Not yet available
-      </span>
+      <div className="flex-1 min-w-0 flex flex-wrap items-center gap-2">{children}</div>
     </div>
   );
 }
@@ -120,18 +121,18 @@ function BillingAndRetries({ section }: { section: "billing" | "retries" }) {
     <input
       value={form[key] ?? ""}
       onChange={(e) => setForm({ ...form, [key]: e.target.value })}
-      className="w-48 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+      className="w-full sm:w-48 rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2 text-sm font-bold text-slate-900 focus:bg-white focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
       {...props}
     />
   );
 
   return (
-    <div className="bg-white rounded-xl shadow p-5">
+    <div className="bg-white rounded-2xl border border-slate-200/90 shadow-card p-5 sm:p-6">
       {section === "billing" ? (
         <>
           <Row label="Default charge per accepted CEC" hint="Used for new centers. Edit an existing center from its wallet page.">
             {input("charge", { inputMode: "decimal" })}
-            <span className="ml-2 text-xs text-gray-500">
+            <span className="text-xs font-semibold text-slate-500">
               {data && formatCentavos(data["wallet.charge_per_upload_centavos"])} currently
             </span>
           </Row>
@@ -149,15 +150,21 @@ function BillingAndRetries({ section }: { section: "billing" | "retries" }) {
             hint="Minutes a held submission waits before being filed anyway, so billing cannot cause a DO 2023-008 breach."
           >
             {input("grace", { inputMode: "numeric" })}
-            <span className="ml-2 text-xs text-gray-500">minutes</span>
+            <span className="text-xs font-semibold text-slate-500">minutes</span>
           </Row>
-          <button
-            onClick={saveBilling}
-            disabled={save.isPending}
-            className="mt-4 rounded-lg bg-blue-600 px-5 py-2 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
-          >
-            Save billing settings
-          </button>
+          <div className="pt-4">
+            <motion.button
+              whileHover={{ scale: 1.01 }}
+              whileTap={{ scale: 0.98 }}
+              type="button"
+              onClick={saveBilling}
+              disabled={save.isPending}
+              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-5 py-2.5 text-white text-sm font-extrabold shadow-sm disabled:opacity-50 transition-all cursor-pointer"
+            >
+              <FloppyDisk size={17} weight="bold" />
+              <span>Save billing settings</span>
+            </motion.button>
+          </div>
         </>
       ) : (
         <>
@@ -168,20 +175,36 @@ function BillingAndRetries({ section }: { section: "billing" | "retries" }) {
             <input
               value={form.backoff ?? ""}
               onChange={(e) => setForm({ ...form, backoff: e.target.value })}
-              className="w-full max-w-md rounded-lg border border-gray-300 px-3 py-2 text-sm font-mono"
+              className="w-full max-w-md rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2 text-sm font-mono font-bold text-slate-900 focus:bg-white focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
             />
           </Row>
-          <button
-            onClick={saveRetries}
-            disabled={save.isPending}
-            className="mt-4 rounded-lg bg-blue-600 px-5 py-2 text-white text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
-          >
-            Save retry policy
-          </button>
+          <div className="pt-4">
+            <motion.button
+              whileHover={{ scale: 1.01 }}
+              whileTap={{ scale: 0.98 }}
+              type="button"
+              onClick={saveRetries}
+              disabled={save.isPending}
+              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-5 py-2.5 text-white text-sm font-extrabold shadow-sm disabled:opacity-50 transition-all cursor-pointer"
+            >
+              <FloppyDisk size={17} weight="bold" />
+              <span>Save retry policy</span>
+            </motion.button>
+          </div>
         </>
       )}
-      {error && <p className="mt-3 text-xs text-red-600">{error}</p>}
-      {saved && <p className="mt-3 text-xs text-green-600">Saved.</p>}
+      {error && (
+        <p className="mt-3 text-xs font-bold text-red-600 flex items-center gap-1.5">
+          <WarningCircle size={16} weight="fill" />
+          <span>{error}</span>
+        </p>
+      )}
+      {saved && (
+        <p className="mt-3 text-xs font-bold text-emerald-700 flex items-center gap-1.5">
+          <CheckCircle size={16} weight="fill" />
+          <span>Settings saved successfully.</span>
+        </p>
+      )}
     </div>
   );
 }
@@ -190,42 +213,64 @@ export default function SettingsPage() {
   const [section, setSection] = useState<SectionId>("billing");
 
   return (
-    <div className="max-w-5xl mx-auto p-6 space-y-6">
-      <h1 className="text-xl font-bold text-gray-800">Platform Settings</h1>
+    <div className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
+      <div>
+        <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">Platform Settings</h1>
+        <p className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">
+          Configure global billing rules, retry policies, centers, keys, and operator access
+        </p>
+      </div>
 
-      <div className="flex gap-6">
-        <nav className="w-48 shrink-0 space-y-1">
-          {SECTIONS.map((s) => (
-            <button
-              key={s.id}
-              onClick={() => setSection(s.id)}
-              className={clsx(
-                "w-full text-left px-3 py-2 rounded-lg text-sm transition-colors",
-                section === s.id
-                  ? "bg-blue-50 text-blue-700 font-medium"
-                  : "text-gray-600 hover:bg-gray-100"
-              )}
-            >
-              {s.label}
-            </button>
-          ))}
+      <div className="flex flex-col md:flex-row gap-6">
+        {/* Responsive Nav: Horizontal Scroll on Mobile, Vertical Sidebar on Desktop */}
+        <nav className="flex md:flex-col gap-1.5 overflow-x-auto pb-1 md:pb-0 md:w-56 shrink-0">
+          {SECTIONS.map(({ id, label, Icon }) => {
+            const active = section === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setSection(id)}
+                className={clsx(
+                  "flex items-center gap-2.5 whitespace-nowrap text-left px-3.5 py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer border",
+                  active
+                    ? "bg-emerald-50 text-emerald-800 border-emerald-200/90 shadow-xs"
+                    : "bg-white/60 text-slate-600 border-transparent hover:bg-white hover:border-slate-200 hover:text-slate-900"
+                )}
+              >
+                <Icon
+                  size={17}
+                  weight={active ? "fill" : "bold"}
+                  className={active ? "text-emerald-600" : "text-slate-400"}
+                />
+                <span>{label}</span>
+              </button>
+            );
+          })}
         </nav>
 
         <div className="flex-1 min-w-0">
           {(section === "billing" || section === "retries") && <BillingAndRetries section={section} />}
-          {section === "centers" && <div className="-m-6"><CentersPage /></div>}
-          {section === "users" && (
-            <Placeholder
-              title="Users & Roles"
-              body="Center user management is not built yet. Roles exist in the schema but the portal has no
-                    way to create users, and the role model needs work before per-role permissions are safe."
-            />
-          )}
+          {section === "centers" && <div className="-m-4 sm:-m-6 lg:-m-8"><CentersPage /></div>}
+          {section === "users" && <CenterUsersPage />}
           {section === "it" && (
-            <section className="bg-white rounded-xl shadow p-5 space-y-2">
-              <h2 className="text-sm font-semibold">LTMS configuration</h2>
-              <p className="text-sm text-gray-600">Shared endpoints and upload controls are set in deployment configuration.</p>
-              <Link to="/centers" className="text-sm text-blue-600 hover:underline">Manage center LTMS credentials</Link>
+            <section className="bg-white rounded-2xl border border-slate-200/90 shadow-card p-6 space-y-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600">
+                  <Cpu size={18} weight="fill" />
+                </div>
+                <h2 className="text-base font-black text-slate-900">LTMS Configuration</h2>
+              </div>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Shared endpoints and upload controls are set in deployment configuration. Per-center LTMS credentials and lane commissioning keys are managed directly on each center's page.
+              </p>
+              <Link
+                to="/centers"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-4 py-2 text-xs font-extrabold text-emerald-800 transition-colors"
+              >
+                <span>Manage center LTMS credentials</span>
+                <ArrowRight size={14} weight="bold" />
+              </Link>
             </section>
           )}
         </div>

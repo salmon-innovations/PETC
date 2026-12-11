@@ -50,6 +50,7 @@ public class LicensesController {
                 SELECT lc.id::text        AS id,
                        l.tenant_id::text  AS tenant_id,
                        t.name             AS center_name,
+                       l.lane_number      AS lane_number,
                        lc.active          AS active,
                        lc.created_at      AS issued_at,
                        ca.authorization_expires_at AS expires_at
@@ -57,13 +58,13 @@ public class LicensesController {
                 JOIN lanes l ON l.id = lc.lane_id
                 JOIN tenants t ON t.id = l.tenant_id
                 JOIN center_authorizations ca ON ca.tenant_id = l.tenant_id
-                WHERE l.lane_number = 1
                 ORDER BY lc.created_at DESC
                 """,
                 (rs, rowNum) -> new LicenseResponse(
                         rs.getString("id"),
                         rs.getString("center_name"),
                         rs.getString("tenant_id"),
+                        rs.getInt("lane_number"),
                         rs.getBoolean("active"),
                         rs.getObject("issued_at", OffsetDateTime.class),
                         rs.getObject("expires_at", OffsetDateTime.class)
@@ -95,9 +96,8 @@ public class LicensesController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No such center");
         }
 
-        String laneId = jdbc.queryForObject("""
-                SELECT id::text FROM lanes WHERE tenant_id = ? AND lane_number = 1 FOR UPDATE
-                """, String.class, tenantId);
+        String laneId = requireActiveLane(tenantId, req.laneId());
+        int laneNumber = jdbc.queryForObject("SELECT lane_number FROM lanes WHERE id = ?::uuid", Integer.class, laneId);
         jdbc.update("""
                 UPDATE lane_credentials SET active = false, revoked_at = now()
                  WHERE lane_id = ?::uuid AND active = true
@@ -106,14 +106,14 @@ public class LicensesController {
         String rawKey = generateKey();
         var id = jdbc.queryForObject(
                 """
-                INSERT INTO lane_credentials (lane_id, key_hash, active)
-                VALUES (?::uuid, ?, true)
+                INSERT INTO lane_credentials (lane_id, key_hash, active, hardware_lock_required)
+                VALUES (?::uuid, ?, true, true)
                 RETURNING id::text
                 """, String.class, laneId, encoder.encode(rawKey)
         );
 
         // rawKey is returned here and never persisted in plain text.
-        return new IssuedLicenseResponse(id, rawKey, tenantId.toString(), centerSlug);
+        return new IssuedLicenseResponse(id, rawKey, tenantId.toString(), centerSlug, laneNumber);
     }
 
     @DeleteMapping("/{id}")
@@ -140,19 +140,36 @@ public class LicensesController {
         return KEY_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
+    private String requireActiveLane(UUID tenantId, String requestedLaneId) {
+        try {
+            var rows = jdbc.queryForList("""
+                    SELECT id::text FROM lanes
+                     WHERE id = ?::uuid AND tenant_id = ? AND active = true
+                    """, requestedLaneId, tenantId);
+            if (rows.isEmpty()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Choose an active lane for this API key");
+            }
+            return (String) rows.getFirst().get("id");
+        } catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Malformed lane id");
+        }
+    }
+
     // ---------------------------------------------------------------- schema
 
     public record LicenseResponse(
             String id,
             String centerName,
             String tenantId,
+            int laneNumber,
             boolean active,
             OffsetDateTime issuedAt,
             OffsetDateTime expiresAt
     ) {}
 
     /** rawKey is shown once by the portal and cannot be retrieved again. */
-    public record IssuedLicenseResponse(String id, String rawKey, String tenantId, String centerId) {}
+    public record IssuedLicenseResponse(String id, String rawKey, String tenantId, String centerId, int laneNumber) {}
 
-    public record IssueLicenseRequest(@NotBlank String tenantId) {}
+    public record IssueLicenseRequest(@NotBlank String tenantId, @NotBlank String laneId) {}
 }

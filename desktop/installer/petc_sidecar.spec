@@ -20,6 +20,9 @@ a = Analysis(
         (str(sidecar_dir / 'petc'), 'petc'),
     ] + (collect_data_files('tzdata') if sys.platform == 'win32' else []),
     hiddenimports=[
+        # zoneinfo imports this package dynamically; listing it explicitly is
+        # required for a frozen Windows app to resolve Asia/Manila.
+        'tzdata',
         'uvicorn.logging',
         'uvicorn.loops',
         'uvicorn.loops.auto',

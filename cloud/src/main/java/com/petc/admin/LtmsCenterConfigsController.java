@@ -10,6 +10,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -34,8 +35,10 @@ public class LtmsCenterConfigsController {
     }
 
     @GetMapping("/{tenantId}")
-    public LtmsCenterConfigResponse get(@PathVariable String tenantId) {
-        return response(service.get(tenantId));
+    public ResponseEntity<LtmsCenterConfigResponse> get(@PathVariable String tenantId) {
+        return service.find(tenantId)
+                .map(config -> ResponseEntity.ok(response(config)))
+                .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
     @PutMapping("/{tenantId}")

@@ -7,6 +7,7 @@ petc.expected.center=replace-with-issued-center-uuid
 petc.expected.lane=1
 petc.update.url=https://uat-app.petc.siiportal.com/downloads/desktop/uat
 petc.enforce.hardware=false
+petc.desktop.kiosk=true
 
 # Hardware can be commissioned here or changed later in Settings.
 petc.analyzer=mock
@@ -14,3 +15,15 @@ petc.analyzer.port=COM1
 petc.analyzer.baud=9600
 petc.camera=mock
 petc.printer=mock
+petc.printer.port=COM1
+petc.printer.baud=9600
+petc.gov.mock=true
+
+# For an accredited production workstation, use values such as:
+# petc.analyzer=cartesykj
+# petc.analyzer.port=COM3
+# petc.camera=opencv
+# petc.printer=serial_escpos
+# petc.printer.port=COM4
+# petc.printer.baud=9600
+# petc.gov.mock=false

@@ -290,6 +290,9 @@ class CommissioningRequest(BaseModel):
     expected_lane: str
     confirmed: bool = False
 
+class HardwareUnlockRequest(BaseModel):
+    unlock_key: str
+
 
 def _require_commissioning_capability(
     token: Optional[str] = Header(None, alias="X-PETC-Commissioning-Token"),
@@ -314,6 +317,19 @@ def _commissioning_verified() -> bool:
         return False
     lane = get_cached_lane_status()
     return bool(lane and lane.get("active") is True and _trusted_center_id(lane) == config.expected_center and lane.get("lane_number") == config.expected_lane and not lane.get("identity_conflict"))
+
+@app.post("/hardware-lock/unlock")
+def unlock_hardware(req: HardwareUnlockRequest, _: None = Depends(_require_commissioning_capability)) -> dict:
+    from ..cloud_client import CloudUnavailableError, get_client
+    if not req.unlock_key.strip():
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Enter the hardware unlock key")
+    try:
+        get_client().unlock_hardware(req.unlock_key.strip())
+    except CloudUnavailableError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Cloud connection is required to unlock this workstation") from exc
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(exc.response.status_code, "The hardware unlock key is invalid, expired, or was already used") from exc
+    return {"unlocked": True}
 
 
 class VehicleLookupRequest(BaseModel):
@@ -2306,6 +2322,74 @@ def update_analyzer_settings(req: AnalyzerSettings) -> dict:
 _CAMERA_TYPES = {"mock", "opencv"}
 
 
+_PRINTER_TYPES = {"mock", "serial_escpos"}
+
+
+class PrinterSettings(BaseModel):
+    type: str
+    port: str
+    baud: int
+
+
+def _load_printer_settings() -> PrinterSettings:
+    from ..db.models import AppSetting
+    from ..db.session import SessionLocal
+
+    with SessionLocal() as session:
+        values = {
+            row.key: row.value or ""
+            for row in session.query(AppSetting).filter(AppSetting.key.like("printer.%")).all()
+        }
+    try:
+        baud = int(values.get("printer.baud", "9600"))
+    except ValueError:
+        baud = 9600
+    return PrinterSettings(
+        type=values.get("printer.type", "mock"),
+        port=values.get("printer.port", "COM1"),
+        baud=baud,
+    )
+
+
+@app.get("/api/v1/settings/printer", response_model=PrinterSettings)
+def get_printer_settings() -> PrinterSettings:
+    return _load_printer_settings()
+
+
+@app.put("/api/v1/settings/printer")
+def update_printer_settings(req: PrinterSettings) -> dict:
+    global _printer
+    from ..db.models import AppSetting
+    from ..db.session import SessionLocal
+    from ..printer.builder import build_printer
+
+    kind = req.type.strip().lower()
+    if kind not in _PRINTER_TYPES:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unsupported printer adapter")
+    if req.baud <= 0:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Printer baud must be positive")
+    if kind == "serial_escpos" and not req.port.strip():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Thermal printer COM port is required")
+    candidate = build_printer(kind, req.port.strip(), req.baud)
+    status_value = candidate.check_status()
+    if kind != "mock" and not status_value.get("online"):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Thermal printer is offline on the selected COM port")
+    with SessionLocal() as session:
+        for key, value in {
+            "printer.type": kind,
+            "printer.port": req.port.strip(),
+            "printer.baud": str(req.baud),
+        }.items():
+            row = session.get(AppSetting, key)
+            if row is None:
+                session.add(AppSetting(key=key, value=value))
+            else:
+                row.value = value
+        session.commit()
+    _printer = candidate
+    return {"applied": True, "online": bool(status_value.get("online"))}
+
+
 class CameraSettings(BaseModel):
     type: str
     device: int
@@ -2335,6 +2419,26 @@ def list_cameras() -> list:
         return list_available_cameras()
     except ImportError:
         return []
+
+
+@app.get("/api/v1/cameras/scan")
+def scan_cameras() -> dict:
+    """Combine Device Manager camera metadata with tested OpenCV indices."""
+    try:
+        from ..camera.opencv_camera import list_available_cameras, list_windows_camera_devices
+        return {
+            "cameras": list_available_cameras(),
+            "device_manager": list_windows_camera_devices(),
+        }
+    except ImportError:
+        return {"cameras": [], "device_manager": []}
+
+
+@app.get("/api/v1/printers/scan")
+def scan_printers() -> list:
+    """Return COM ports currently reported by Windows Device Manager."""
+    from ..analyzer.serial_base import list_serial_ports
+    return list_serial_ports()
 
 
 @app.get("/api/v1/settings/camera", response_model=CameraSettings)
@@ -2749,6 +2853,30 @@ def _readiness_status(lane: Optional[dict], wallet: Optional[dict]) -> tuple[obj
     startup_error = os.environ.get("PETC_STARTUP_COMPLIANCE_ERROR")
     if startup_error:
         reasons.append(startup_error)
+    # Analyzer and camera are persisted local settings and may be corrected
+    # without reinstalling the workstation. Re-evaluate production hardware
+    # here rather than retaining a stale startup warning after Save & Reconnect.
+    from ..db.models import AppSetting
+    from ..db.session import SessionLocal
+    from ..runtime import ProductionConfigError, validate_desktop_startup_config
+    with SessionLocal() as session:
+        analyzer_setting = session.get(AppSetting, "analyzer.type")
+        camera_setting = session.get(AppSetting, "camera.type")
+    active_printer = _printer.printer_type if _printer is not None else ""
+    try:
+        validate_desktop_startup_config({
+            "profile": config.profile,
+            "analyzer": analyzer_setting.value if analyzer_setting else "mock",
+            "camera": camera_setting.value if camera_setting else "mock",
+            "printer": active_printer,
+            "gov_mock": config.gov_mock,
+            "enforce_hardware": config.enforce_hardware,
+            "cloud_url": config.cloud_url,
+            "expected_center": config.expected_center,
+            "cloud_key": config.cloud_key,
+        })
+    except ProductionConfigError as exc:
+        reasons.append(str(exc))
     today = datetime.now(_MANILA).date().isoformat()
     now = datetime.now(timezone.utc)
     if not lane:

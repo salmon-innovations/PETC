@@ -20,6 +20,7 @@ from typing import Optional
 
 import serial
 import serial.tools.list_ports
+import re
 
 from .base import (
     Analyzer,
@@ -257,7 +258,13 @@ class SerialAnalyzer(Analyzer):
 # ---------------------------------------------------------------------------
 
 def list_serial_ports() -> list[dict]:
-    """Return available COM/tty ports suitable for display in the settings screen."""
+    """Return Device Manager COM ports suitable for display in Settings.
+
+    On Windows, pyserial uses the same SetupAPI information surfaced by
+    Device Manager, including the friendly device name, manufacturer and
+    hardware identifier. It intentionally does not open the port: probing a
+    live analyzer or printer can interrupt an active serial session.
+    """
     ports = []
     for p in serial.tools.list_ports.comports():
         ports.append({
@@ -266,4 +273,8 @@ def list_serial_ports() -> list[dict]:
             "hwid": p.hwid or "",
             "manufacturer": p.manufacturer or "",
         })
-    return sorted(ports, key=lambda x: x["device"])
+    def port_sort_key(port: dict) -> tuple[str, int, str]:
+        match = re.fullmatch(r"COM(\d+)", port["device"].upper())
+        return ("0", int(match.group(1)), "") if match else ("1", 0, port["device"])
+
+    return sorted(ports, key=port_sort_key)

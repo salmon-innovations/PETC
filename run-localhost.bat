@@ -4,6 +4,8 @@ setlocal
 set "ROOT=%~dp0"
 set "DESKTOP=%ROOT%desktop"
 set "RENDERER=%ROOT%desktop\renderer"
+set "CLOUD=%ROOT%cloud"
+set "PORTAL=%ROOT%cloud\frontend"
 set "VENV_PY=%ROOT%desktop\.venv\Scripts\python.exe"
 set "MOCK_DATA=%ROOT%desktop\.mock-data"
 set "MODE=menu"
@@ -11,6 +13,9 @@ set "MODE=menu"
 if /I "%~1"=="install" set "MODE=single" & goto install_desktop
 if /I "%~1"=="minio" set "MODE=single" & goto run_minio
 if /I "%~1"=="website" set "MODE=single" & goto run_website
+if /I "%~1"=="portal" set "MODE=single" & goto start_portal_windows
+if /I "%~1"=="portal-backend" set "MODE=single" & goto run_portal_backend
+if /I "%~1"=="portal-frontend" set "MODE=single" & goto run_portal_frontend
 if /I "%~1"=="renderer" set "MODE=single" & goto run_renderer
 if /I "%~1"=="frontend" set "MODE=single" & goto run_renderer
 if /I "%~1"=="electron" set "MODE=single" & goto run_electron
@@ -29,13 +34,14 @@ echo   4. Start Electron desktop app
 echo   5. Optional manual sidecar API
 echo   6. Stop localhost app processes
 echo   7. Exit
-echo   8. Start local Operator Website ^(http://localhost:3000^)
+echo   8. Start Operator Portal Website + Backend via Docker ^(http://localhost:3000^)
+echo   9. Start PETC Operator Portal Website + Backend locally ^(Vite :3000 + Spring Boot :8080^)
 echo.
-echo Recommended run order: 1, 2, 3, 4
+echo Recommended Desktop run order: 1, 2, 3, 4
 echo Use option 5 only if Electron does not start the sidecar automatically.
-echo Use option 8 for the browser-based Operator Website, not Electron.
+echo Use option 8 ^(Docker^) or option 9 ^(Localhost dev^) for the browser-based PETC Operator Portal.
 echo.
-set /p "CHOICE=Enter choice [1-8]: "
+set /p "CHOICE=Enter choice [1-9]: "
 
 if "%CHOICE%"=="1" goto install_desktop
 if "%CHOICE%"=="2" goto start_minio_window
@@ -45,6 +51,7 @@ if "%CHOICE%"=="5" goto start_sidecar_window
 if "%CHOICE%"=="6" goto stop_localhost
 if "%CHOICE%"=="7" exit /b 0
 if "%CHOICE%"=="8" goto start_website_window
+if "%CHOICE%"=="9" goto start_portal_windows
 
 echo Invalid choice.
 pause
@@ -99,6 +106,46 @@ cd /d "%ROOT%"
 echo Starting the local cloud backend, MinIO, and Operator Website...
 echo When the services are ready, open http://localhost:3000
 docker compose up --build
+exit /b %ERRORLEVEL%
+
+:start_portal_windows
+echo Starting PETC Operator Portal Website + Spring Boot Backend...
+echo Stopping any Docker cloud-frontend/backend containers occupying ports 3000 or 8080...
+cd /d "%ROOT%"
+docker compose stop cloud-frontend backend >nul 2>&1
+echo Make sure PostgreSQL ^(localhost:5432^) and MinIO ^(option 2^) are running.
+echo.
+echo   Backend API:      http://localhost:8080
+echo   Operator Portal:  http://localhost:3000
+echo.
+start "PETC Cloud Backend" cmd /k call "%~f0" portal-backend
+start "PETC Operator Portal" cmd /k call "%~f0" portal-frontend
+goto action_done
+
+:run_portal_backend
+cd /d "%CLOUD%"
+if not defined DB_URL set "DB_URL=jdbc:postgresql://localhost:5432/petc"
+if not defined DB_USER set "DB_USER=petc"
+if not defined DB_PASS set "DB_PASS=petc"
+if not defined S3_ENDPOINT set "S3_ENDPOINT=http://localhost:9000"
+if not defined S3_BUCKET set "S3_BUCKET=petc-photos"
+if not defined S3_REGION set "S3_REGION=ap-southeast-1"
+if not defined S3_ACCESS_KEY set "S3_ACCESS_KEY=minioadmin"
+if not defined S3_SECRET_KEY set "S3_SECRET_KEY=minioadmin"
+if not defined JWT_SECRET set "JWT_SECRET=dev-secret-must-be-at-least-32-chars!"
+echo Starting Spring Boot Cloud Backend on http://localhost:8080 ...
+call gradlew.bat bootRun
+exit /b %ERRORLEVEL%
+
+:run_portal_frontend
+cd /d "%PORTAL%"
+if not exist "%PORTAL%\node_modules" (
+  echo Installing PETC Operator Portal frontend dependencies...
+  call npm.cmd install
+  if errorlevel 1 exit /b %ERRORLEVEL%
+)
+echo Starting PETC Operator Portal Website on http://localhost:3000 ...
+call npm.cmd run dev
 exit /b %ERRORLEVEL%
 
 :start_renderer_window
@@ -166,8 +213,8 @@ exit /b %ERRORLEVEL%
 :stop_localhost
 echo Stopping PETC Electron processes launched from this repo...
 powershell -NoProfile -Command "$root = '%ROOT%'; Get-CimInstance Win32_Process -Filter 'Name = ''electron.exe''' -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like ('*' + $root + '*') } | ForEach-Object { Write-Host ('Stopping Electron PID {0}' -f $_.ProcessId); Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
-echo Stopping localhost processes on ports 5173 and 8765...
-powershell -NoProfile -Command "$ports = @(5173, 8765); foreach ($port in $ports) { $connections = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue; foreach ($connection in $connections) { Write-Host ('Stopping PID {0} on port {1}' -f $connection.OwningProcess, $port); Stop-Process -Id $connection.OwningProcess -Force -ErrorAction SilentlyContinue } }"
+echo Stopping localhost processes on ports 3000, 5173, 8080, and 8765...
+powershell -NoProfile -Command "$ports = @(3000, 5173, 8080, 8765); foreach ($port in $ports) { $connections = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue; foreach ($connection in $connections) { Write-Host ('Stopping PID {0} on port {1}' -f $connection.OwningProcess, $port); Stop-Process -Id $connection.OwningProcess -Force -ErrorAction SilentlyContinue } }"
 echo Done.
 goto action_done
 

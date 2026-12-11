@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Map;
+import java.util.Optional;
 
 /** Super-admin provisioning service; all credential material remains write-only. */
 @Service
@@ -24,6 +25,15 @@ public class LtmsCenterConfigService {
     public LtmsCenterConfigRepository.LtmsCenterConfig get(String tenantId) {
         return repository.findByTenantId(requireTenantId(tenantId))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "LTMS configuration not found"));
+    }
+
+    /** Returns empty for a valid center that has not yet been provisioned. */
+    public Optional<LtmsCenterConfigRepository.LtmsCenterConfig> find(String tenantId) {
+        tenantId = requireTenantId(tenantId);
+        if (repository.resolveCenterId(tenantId).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No such center");
+        }
+        return repository.findByTenantId(tenantId);
     }
 
     /** Future LTMS code must only obtain a config through this validated-key path. */
