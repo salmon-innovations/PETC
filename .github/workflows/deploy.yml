@@ -118,17 +118,11 @@ jobs:
             | del(.taskDefinitionArn,.revision,.status,.requiresAttributes,.compatibilities,.registeredAt,.registeredBy)
           ' task-definition.json > task-definition-new.json
           TASK_DEFINITION_ARN=$(aws ecs register-task-definition --cli-input-json file://task-definition-new.json --query 'taskDefinition.taskDefinitionArn' --output text)
-          aws ecs update-service \
-            --cluster "${{ vars.ECS_CLUSTER }}" \
-            --service "${{ vars.ECS_SERVICE }}" \
-            --task-definition "$TASK_DEFINITION_ARN" \
-            --desired-count "$DESIRED_COUNT" >/dev/null
-          if ! aws ecs wait services-stable --cluster "${{ vars.ECS_CLUSTER }}" --services "${{ vars.ECS_SERVICE }}"; then
-            echo "::error::ECS service did not reach a stable state. Recent service events follow."
+          diagnose_service() {
             aws ecs describe-services \
               --cluster "${{ vars.ECS_CLUSTER }}" \
               --services "${{ vars.ECS_SERVICE }}" \
-              --query 'services[0].{runningCount:runningCount,pendingCount:pendingCount,desiredCount:desiredCount,events:events[0:10].[createdAt,message]}' \
+              --query 'services[0].{taskDefinition:taskDefinition,runningCount:runningCount,pendingCount:pendingCount,desiredCount:desiredCount,events:events[0:10].[createdAt,message]}' \
               --output json || true
             STOPPED_TASKS=$(aws ecs list-tasks \
               --cluster "${{ vars.ECS_CLUSTER }}" \
@@ -145,10 +139,25 @@ jobs:
                 --query 'tasks[].{taskArn:taskArn,lastStatus:lastStatus,stoppedReason:stoppedReason,stopCode:stopCode,containers:containers[].{name:name,lastStatus:lastStatus,exitCode:exitCode,reason:reason}}' \
                 --output json || true
             fi
+          }
+          aws ecs update-service \
+            --cluster "${{ vars.ECS_CLUSTER }}" \
+            --service "${{ vars.ECS_SERVICE }}" \
+            --task-definition "$TASK_DEFINITION_ARN" \
+            --desired-count "$DESIRED_COUNT" >/dev/null
+          if ! aws ecs wait services-stable --cluster "${{ vars.ECS_CLUSTER }}" --services "${{ vars.ECS_SERVICE }}"; then
+            echo "::error::ECS service did not reach a stable state. Recent service events follow."
+            diagnose_service
             exit 1
           fi
           ACTIVE_TASK_DEFINITION=$(aws ecs describe-services --cluster "${{ vars.ECS_CLUSTER }}" --services "${{ vars.ECS_SERVICE }}" --query 'services[0].taskDefinition' --output text)
-          test "$ACTIVE_TASK_DEFINITION" = "$TASK_DEFINITION_ARN"
+          if [ "$ACTIVE_TASK_DEFINITION" != "$TASK_DEFINITION_ARN" ]; then
+            echo "::error::ECS deployed task definition differs from the requested revision."
+            echo "Expected: $TASK_DEFINITION_ARN"
+            echo "Active:   $ACTIVE_TASK_DEFINITION"
+            diagnose_service
+            exit 1
+          fi
 
       - uses: actions/setup-node@v4
         with:
