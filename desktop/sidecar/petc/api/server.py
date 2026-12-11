@@ -303,7 +303,10 @@ def _require_commissioning_capability(
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Commissioning is available only from PETC Desktop")
     if _commissioning_verified():
         bearer = authorization.removeprefix("Bearer ").strip() if authorization else ""
-        if _local_sessions.get(bearer) not in {"manager", "tenant_admin"}:
+        role = _local_sessions.get(bearer)
+        if role is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Sign in again to change cloud commissioning")
+        if role not in {"manager", "tenant_admin"}:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Cloud reconfiguration requires a local manager or tenant administrator session")
 
 
@@ -434,6 +437,11 @@ def _commissioning_check(config) -> dict:
         "quotaRemaining": quota.remaining,
         "quotaBusinessDate": quota.business_date,
     }
+
+
+@app.get("/commissioning/access", status_code=status.HTTP_204_NO_CONTENT)
+def check_commissioning_access(_: None = Depends(_require_commissioning_capability)) -> None:
+    """Check the same desktop capability and session required to reconfigure."""
 
 
 @app.post("/commissioning/validate")

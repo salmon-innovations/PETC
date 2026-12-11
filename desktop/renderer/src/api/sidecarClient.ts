@@ -317,6 +317,13 @@ export const sidecarClient = {
     };
   },
 
+  async checkCommissioningAccess() {
+    const c = await client();
+    const token = await window.petcBridge.getCommissioningToken();
+    await c.get("/commissioning/access", { headers: commissioningHeaders(token) });
+    return true;
+  },
+
   async validateCommissioning(params: { cloudUrl: string; cloudKey: string; expectedCenter: string; expectedLane: string }) {
     const c = await client();
     const token = await window.petcBridge.getCommissioningToken();

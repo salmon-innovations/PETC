@@ -98,6 +98,8 @@ def test_reconfiguration_requires_manager_but_initial_commissioning_does_not(cli
     monkeypatch.setenv("PETC_CONFIG_PATH", str(tmp_path / "missing.properties"))
     headers = {"X-PETC-Commissioning-Token": "capability"}
     body = {"cloud_url": "http://cloud.test", "cloud_key": "issued-key", "expected_center": "CENTER-1", "expected_lane": "1"}
+    assert client.get("/commissioning/access").status_code == 403
+    assert client.get("/commissioning/access", headers=headers).status_code == 204
     # It reaches live validation (503), rather than an authorization denial.
     assert client.post("/commissioning/validate", json=body, headers=headers).status_code == 503
     config_path = tmp_path / "configured.properties"
@@ -105,11 +107,18 @@ def test_reconfiguration_requires_manager_but_initial_commissioning_does_not(cli
     monkeypatch.setenv("PETC_CONFIG_PATH", str(config_path))
     from petc.submissions import reconciler
     monkeypatch.setattr(reconciler, "get_cached_lane_status", lambda: {"center_id": "CENTER-1", "lane_number": 1, "active": True, "identity_conflict": False})
+    expired_headers = {**headers, "Authorization": "Bearer expired-token"}
+    assert client.get("/commissioning/access", headers=expired_headers).status_code == 401
+    assert client.post("/commissioning/validate", json=body, headers=expired_headers).status_code == 401
     server._local_sessions["operator-token"] = "operator"
-    denied = client.post("/commissioning/validate", json=body, headers={**headers, "Authorization": "Bearer operator-token"})
+    operator_headers = {**headers, "Authorization": "Bearer operator-token"}
+    assert client.get("/commissioning/access", headers=operator_headers).status_code == 403
+    denied = client.post("/commissioning/validate", json=body, headers=operator_headers)
     assert denied.status_code == 403
     server._local_sessions["manager-token"] = "manager"
-    allowed = client.post("/commissioning/validate", json=body, headers={**headers, "Authorization": "Bearer manager-token"})
+    manager_headers = {**headers, "Authorization": "Bearer manager-token"}
+    assert client.get("/commissioning/access", headers=manager_headers).status_code == 204
+    allowed = client.post("/commissioning/validate", json=body, headers=manager_headers)
     assert allowed.status_code == 503
 
 
