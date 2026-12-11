@@ -5,6 +5,7 @@ interface PetcBridge {
   getUserDataPath(): Promise<string>;
   openPath(filePath: string): Promise<string>;
   importCommissioning(): Promise<{ imported: boolean; message: string }>;
+  requestPower(action: "restart" | "shutdown"): Promise<{ scheduled: boolean }>;
   onUpdateAvailable(cb: () => void): () => void;
   onUpdateReady(cb: () => void): () => void;
   installUpdate(): void;

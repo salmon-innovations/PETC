@@ -13,6 +13,9 @@ before the first photo.
 from __future__ import annotations
 
 import logging
+import json
+import subprocess
+import sys
 import threading
 from datetime import datetime, timezone
 
@@ -71,7 +74,7 @@ class OpenCvCameraCapture(CameraCapture):
             )
 
 
-def list_available_cameras(max_index: int = 5) -> list[dict]:
+def list_available_cameras(max_index: int = 9) -> list[dict]:
     """Probe device indices 0..max_index and return ones that opened successfully.
 
     Each entry: {"index": N, "label": "Camera N", "resolution": "WxH"}.
@@ -82,8 +85,9 @@ def list_available_cameras(max_index: int = 5) -> list[dict]:
         return []
 
     found: list[dict] = []
+    backend = cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY
     for idx in range(max_index + 1):
-        cap = cv2.VideoCapture(idx)
+        cap = cv2.VideoCapture(idx, backend)
         if not cap.isOpened():
             cap.release()
             continue
@@ -96,3 +100,45 @@ def list_available_cameras(max_index: int = 5) -> list[dict]:
         })
         cap.release()
     return found
+
+
+def list_windows_camera_devices() -> list[dict]:
+    """Return present Windows Camera/Image devices from Device Manager.
+
+    Windows does not expose a stable mapping from a Device Manager camera to
+    an OpenCV index. The settings UI therefore displays both: select a tested
+    OpenCV index for capture, while the Device Manager list identifies the
+    physical camera and any disabled/error state.
+    """
+    if sys.platform != "win32":
+        return []
+    command = (
+        "Get-PnpDevice -PresentOnly | "
+        "Where-Object { $_.Class -in @('Camera','Image') } | "
+        "Select-Object FriendlyName,InstanceId,Status,Class | ConvertTo-Json -Compress"
+    )
+    try:
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+            capture_output=True,
+            text=True,
+            timeout=6,
+            check=False,
+        )
+        if result.returncode != 0 or not result.stdout.strip():
+            return []
+        payload = json.loads(result.stdout)
+        rows = payload if isinstance(payload, list) else [payload]
+        return [
+            {
+                "name": str(row.get("FriendlyName") or "Windows camera"),
+                "status": str(row.get("Status") or "Unknown"),
+                "class": str(row.get("Class") or "Camera"),
+                "instance_id": str(row.get("InstanceId") or ""),
+            }
+            for row in rows
+            if isinstance(row, dict)
+        ]
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        logger.debug("Windows Device Manager camera scan failed", exc_info=True)
+        return []

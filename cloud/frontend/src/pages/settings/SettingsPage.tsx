@@ -1,21 +1,21 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import clsx from "clsx";
 import { motion } from "framer-motion";
 import {
   Wallet,
   ArrowsClockwise,
   Buildings,
-  Key,
   UsersThree,
   Cpu,
   CheckCircle,
   WarningCircle,
   FloppyDisk,
+  ArrowRight,
 } from "@phosphor-icons/react";
 import { api } from "../../api/webClient";
 import CentersPage from "../admin/CentersPage";
-import LicensesPage from "../../pages/licensing/LicensesPage";
 import CenterUsersPage from "../admin/CenterUsersPage";
 import { formatCentavos, parsePesosToCentavos } from "../../utils/money";
 
@@ -32,7 +32,6 @@ const SECTIONS = [
   { id: "billing", label: "Billing Defaults", Icon: Wallet },
   { id: "retries", label: "Retry Policy", Icon: ArrowsClockwise },
   { id: "centers", label: "Centers", Icon: Buildings },
-  { id: "licenses", label: "API Keys", Icon: Key },
   { id: "users", label: "Users & Roles", Icon: UsersThree },
   { id: "it", label: "IT Configuration", Icon: Cpu },
 ] as const;
@@ -47,21 +46,6 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
         {hint && <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">{hint}</p>}
       </div>
       <div className="flex-1 min-w-0 flex flex-wrap items-center gap-2">{children}</div>
-    </div>
-  );
-}
-
-function Placeholder({ title, body }: { title: string; body: string }) {
-  return (
-    <div className="bg-white rounded-2xl border border-slate-200/90 shadow-card p-8 sm:p-10 text-center">
-      <div className="w-12 h-12 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-500 mx-auto mb-3">
-        <Cpu size={24} weight="fill" />
-      </div>
-      <p className="text-base font-black text-slate-800">{title}</p>
-      <p className="mt-2 text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">{body}</p>
-      <span className="inline-block mt-4 rounded-xl bg-slate-100 border border-slate-200 px-3.5 py-1 text-xs font-bold text-slate-600">
-        Not yet available
-      </span>
     </div>
   );
 }
@@ -268,13 +252,26 @@ export default function SettingsPage() {
         <div className="flex-1 min-w-0">
           {(section === "billing" || section === "retries") && <BillingAndRetries section={section} />}
           {section === "centers" && <div className="-m-4 sm:-m-6 lg:-m-8"><CentersPage /></div>}
-          {section === "licenses" && <div className="-m-4 sm:-m-6 lg:-m-8"><LicensesPage /></div>}
           {section === "users" && <CenterUsersPage />}
           {section === "it" && (
-            <Placeholder
-              title="IT Configuration"
-              body="Shared LTMS endpoints and operational controls will appear here. Per-center LTMS onboarding will live on each center's page; passwords will be saved to Secrets Manager."
-            />
+            <section className="bg-white rounded-2xl border border-slate-200/90 shadow-card p-6 space-y-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600">
+                  <Cpu size={18} weight="fill" />
+                </div>
+                <h2 className="text-base font-black text-slate-900">LTMS Configuration</h2>
+              </div>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Shared endpoints and upload controls are set in deployment configuration. Per-center LTMS credentials and lane commissioning keys are managed directly on each center's page.
+              </p>
+              <Link
+                to="/centers"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-4 py-2 text-xs font-extrabold text-emerald-800 transition-colors"
+              >
+                <span>Manage center LTMS credentials</span>
+                <ArrowRight size={14} weight="bold" />
+              </Link>
+            </section>
           )}
         </div>
       </div>

@@ -17,6 +17,7 @@ export interface CommissioningConfig {
   printerBaud?: string;
   govMock?: string;
   enforceHardware?: string;
+  desktopKiosk?: string;
 }
 
 const PROFILE_UPDATE_URLS: Record<CommissioningConfig["profile"], string> = {
@@ -82,6 +83,7 @@ export function parseCommissioningFile(contents: string, packaged: boolean): Com
     printerBaud: properties["petc.printer.baud"],
     govMock: properties["petc.gov.mock"],
     enforceHardware: properties["petc.enforce.hardware"],
+    desktopKiosk: properties["petc.desktop.kiosk"],
   };
 }
 

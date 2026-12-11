@@ -1,13 +1,29 @@
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { z } from "zod";
 import clsx from "clsx";
-import { motion } from "framer-motion";
-import { Buildings, PlusCircle, ArrowRight } from "@phosphor-icons/react";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+  Buildings,
+  PlusCircle,
+  ArrowRight,
+  AddressBook,
+  ShieldCheck,
+  WarningCircle,
+} from "@phosphor-icons/react";
 import { api } from "../../api/webClient";
 import { formatCentavos } from "../../utils/money";
+import {
+  type BillingContact,
+  ContactFields,
+  emptyContact,
+  emptyLtmsSetup,
+  LtmsFields,
+  requestMessage,
+} from "../centers/OnboardingFields";
 
 interface CenterWallet {
   tenantId: string;
@@ -36,6 +52,10 @@ type AddForm = z.infer<typeof addSchema>;
 
 export default function CentersPage() {
   const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [contact, setContact] = useState<BillingContact>(emptyContact);
+  const [ltms, setLtms] = useState(emptyLtmsSetup);
+  const [includeLtms, setIncludeLtms] = useState(false);
 
   const centersQuery = useQuery<Center[]>({
     queryKey: ["centers"],
@@ -55,10 +75,27 @@ export default function CentersPage() {
   } = useForm<AddForm>({ resolver: zodResolver(addSchema) });
 
   const addMutation = useMutation({
-    mutationFn: (data: AddForm) => api.post("/tenants", data),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["centers"] });
+    gcTime: 0,
+    mutationFn: async (data: AddForm) => {
+      try {
+        return (
+          await api.post<Center>("/tenants", {
+            ...data,
+            billingContact: contact,
+            ltms: includeLtms ? ltms : undefined,
+          })
+        ).data;
+      } catch (e) {
+        throw new Error(requestMessage(e, "Unable to add the center."));
+      }
+    },
+    onSuccess: (center) => {
       reset();
+      setContact(emptyContact);
+      setLtms(emptyLtmsSetup);
+      setIncludeLtms(false);
+      void qc.invalidateQueries({ queryKey: ["centers"] });
+      navigate(`/centers/${center.id}`);
     },
   });
 
@@ -83,7 +120,7 @@ export default function CentersPage() {
             Emission Testing Centers
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">
-            Register accredited stations and manage wallet balances &amp; lanes
+            Register accredited stations, configure billing contacts &amp; LTMS, and manage lane keys
           </p>
         </div>
         <span className="inline-flex items-center gap-1.5 rounded-xl bg-white border border-slate-200 px-3 py-1.5 text-xs font-extrabold text-slate-700 shadow-card">
@@ -97,40 +134,112 @@ export default function CentersPage() {
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         onSubmit={handleSubmit((v) => addMutation.mutate(v))}
-        className="bg-white rounded-2xl border border-slate-200/90 shadow-card p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4 items-end"
+        className="bg-white rounded-2xl border border-slate-200/90 shadow-card p-5 sm:p-6 space-y-5"
       >
-        <div className="lg:col-span-5">
-          <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-1.5">
-            Center Name
-          </label>
-          <input
-            {...register("name")}
-            placeholder="Makati ETC"
-            className="w-full rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:bg-white focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-          />
-          {errors.name && <p className="mt-1 text-xs font-bold text-red-600">{errors.name.message}</p>}
+        {/* Center Name & Slug */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label
+              htmlFor="center-name"
+              className="block text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-1.5"
+            >
+              Center Name
+            </label>
+            <input
+              id="center-name"
+              {...register("name")}
+              placeholder="Makati ETC"
+              className="w-full rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-sm font-semibold text-slate-900 placeholder-slate-400 focus:bg-white focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+            />
+            {errors.name && (
+              <p className="mt-1 text-xs font-bold text-red-600">{errors.name.message}</p>
+            )}
+          </div>
+          <div>
+            <label
+              htmlFor="center-slug"
+              className="block text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-1.5"
+            >
+              Slug (URL key)
+            </label>
+            <input
+              id="center-slug"
+              {...register("slug")}
+              placeholder="makati-etc"
+              className="w-full rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-sm font-mono font-semibold text-slate-900 placeholder-slate-400 focus:bg-white focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+            />
+            {errors.slug && (
+              <p className="mt-1 text-xs font-bold text-red-600">{errors.slug.message}</p>
+            )}
+          </div>
         </div>
-        <div className="lg:col-span-4">
-          <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-1.5">
-            Slug (URL key)
+
+        {/* Billing contact */}
+        <fieldset className="space-y-3 pt-4 border-t border-slate-100">
+          <legend className="text-sm font-black text-slate-800 flex items-center gap-2">
+            <AddressBook size={16} weight="fill" className="text-emerald-600" />
+            <span>Billing contact</span>
+          </legend>
+          <ContactFields value={contact} onChange={setContact} />
+        </fieldset>
+
+        {/* Optional LTMS credentials */}
+        <div className="pt-2 space-y-3">
+          <label className="inline-flex items-center gap-2.5 text-sm font-bold text-slate-700 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={includeLtms}
+              onChange={(e) => {
+                setIncludeLtms(e.target.checked);
+                if (!e.target.checked) setLtms(emptyLtmsSetup);
+              }}
+              className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+            />
+            <span>Set up LTMS credentials now</span>
           </label>
-          <input
-            {...register("slug")}
-            placeholder="makati-etc"
-            className="w-full rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-sm font-mono font-semibold text-slate-900 focus:bg-white focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-          />
-          {errors.slug && <p className="mt-1 text-xs font-bold text-red-600">{errors.slug.message}</p>}
+
+          <AnimatePresence>
+            {includeLtms && (
+              <motion.fieldset
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.2 }}
+                className="overflow-hidden rounded-2xl border border-emerald-200/80 bg-emerald-50/40 p-4 sm:p-5 space-y-3"
+              >
+                <div className="flex items-center gap-2">
+                  <ShieldCheck size={16} weight="fill" className="text-emerald-600" />
+                  <legend className="text-sm font-black text-slate-800">LTMS setup</legend>
+                </div>
+                <p className="text-xs font-medium text-slate-600">
+                  Use synthetic credentials in UAT. Uploads stay disabled until separately approved.
+                </p>
+                <LtmsFields value={ltms} onChange={setLtms} />
+              </motion.fieldset>
+            )}
+          </AnimatePresence>
         </div>
-        <div className="sm:col-span-2 lg:col-span-3">
+
+        {addMutation.error && (
+          <p
+            role="alert"
+            className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-bold text-red-700 flex items-center gap-2"
+          >
+            <WarningCircle size={16} weight="fill" className="text-red-600 flex-shrink-0" />
+            <span>{addMutation.error.message}</span>
+          </p>
+        )}
+
+        <div className="pt-1">
           <motion.button
             whileHover={{ scale: 1.01 }}
             whileTap={{ scale: 0.98 }}
             type="submit"
             disabled={isSubmitting || addMutation.isPending}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-5 py-2.5 text-white text-sm font-extrabold shadow-sm disabled:opacity-50 transition-all cursor-pointer"
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-6 py-2.5 text-white text-sm font-extrabold shadow-sm disabled:opacity-50 transition-all cursor-pointer"
           >
             <PlusCircle size={18} weight="bold" />
-            <span>Add Center</span>
+            <span>{addMutation.isPending ? "Adding Center…" : "Add Center"}</span>
           </motion.button>
         </div>
       </motion.form>

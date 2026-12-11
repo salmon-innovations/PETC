@@ -2419,6 +2419,26 @@ def list_cameras() -> list:
         return []
 
 
+@app.get("/api/v1/cameras/scan")
+def scan_cameras() -> dict:
+    """Combine Device Manager camera metadata with tested OpenCV indices."""
+    try:
+        from ..camera.opencv_camera import list_available_cameras, list_windows_camera_devices
+        return {
+            "cameras": list_available_cameras(),
+            "device_manager": list_windows_camera_devices(),
+        }
+    except ImportError:
+        return {"cameras": [], "device_manager": []}
+
+
+@app.get("/api/v1/printers/scan")
+def scan_printers() -> list:
+    """Return COM ports currently reported by Windows Device Manager."""
+    from ..analyzer.serial_base import list_serial_ports
+    return list_serial_ports()
+
+
 @app.get("/api/v1/settings/camera", response_model=CameraSettings)
 def get_camera_settings() -> CameraSettings:
     return _load_camera_settings()

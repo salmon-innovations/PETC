@@ -105,4 +105,9 @@ petc_config_restore_done:
   FileWrite $0 "petc.expected.lane=$PetcExpectedLane$\r$\n"
   FileClose $0
 petc_config_write_done:
+  ; Keep the visible Start Menu and desktop shortcuts on the PETC icon even
+  ; when this Windows account cannot run Electron Builder's EXE resource tool.
+  CreateShortcut "$DESKTOP\PETC Desktop.lnk" "$INSTDIR\PETC Desktop.exe" "" "$INSTDIR\resources\PETC.ico" 0
+  CreateDirectory "$SMPROGRAMS\PETC Desktop"
+  CreateShortcut "$SMPROGRAMS\PETC Desktop\PETC Desktop.lnk" "$INSTDIR\PETC Desktop.exe" "" "$INSTDIR\resources\PETC.ico" 0
 !macroend

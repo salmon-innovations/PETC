@@ -25,6 +25,8 @@ files:
 extraResources:
   - from: ../SoftwareIcon/PETC.png
     to: PETC.png
+  - from: build/PETC.ico
+    to: PETC.ico
   - from: sidecar/dist/petc
     to: petc-sidecar
     filter:
@@ -53,8 +55,9 @@ dmg:
 
 win:
   icon: build/PETC.ico
-  # The local Windows environment cannot extract Electron Builder's optional
-  # code-signing helper. NSIS still applies the generated PETC.ico icon.
+  # Electron Builder's helper cannot be extracted on this Windows account
+  # because it contains macOS symbolic links. The installer, shortcuts, and
+  # running app still use the bundled PETC.ico below.
   signAndEditExecutable: false
   target:
     - target: nsis

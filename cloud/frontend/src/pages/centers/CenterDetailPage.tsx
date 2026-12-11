@@ -12,9 +12,19 @@ import {
   Receipt,
   CreditCard,
   PlusCircle,
+  DownloadSimple,
+  LockKeyOpen,
 } from "@phosphor-icons/react";
 import { api } from "../../api/webClient";
 import { formatCentavos, formatDateTime, parsePesosToCentavos } from "../../utils/money";
+import CenterOnboardingPanel from "./CenterOnboardingPanel";
+import { type LaneCredential, laneCommissioningFile } from "./laneCommissioning";
+
+interface CenterSummary {
+  id: string;
+  slug: string;
+  name: string;
+}
 
 interface WalletDetail {
   tenantId: string;
@@ -64,6 +74,13 @@ interface Lane {
 interface LaneCredentialResponse {
   id: string;
   rawKey: string;
+  centerSlug?: string;
+  laneNumber?: number;
+}
+
+interface UnlockKeyResponse {
+  unlockKey: string;
+  expiresAt: string;
 }
 
 interface BillingProfile {
@@ -112,6 +129,12 @@ export default function CenterDetailPage() {
   const [billingMode, setBillingMode] = useState<"PREPAID" | "POSTPAID">("PREPAID");
   const [paymentTermsDays, setPaymentTermsDays] = useState("7");
   const [billingError, setBillingError] = useState<string | null>(null);
+
+  const { data: centers = [] } = useQuery<CenterSummary[]>({
+    queryKey: ["centers"],
+    queryFn: () => api.get<CenterSummary[]>("/tenants").then((r) => r.data),
+  });
+  const currentCenter = centers.find((c) => c.id === tenantId);
 
   const { data: lanes = [], isPending: lanesLoading, isError: lanesError } = useQuery<Lane[]>({
     queryKey: ["lanes", tenantId],
@@ -237,14 +260,26 @@ export default function CenterDetailPage() {
 
   return (
     <div className="max-w-5xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
-      <div className="flex items-center gap-2 text-sm font-bold">
-        <Link to="/centers" className="inline-flex items-center gap-1 text-emerald-700 hover:text-emerald-800">
-          <ArrowLeft size={15} weight="bold" />
-          <span>Centers</span>
-        </Link>
-        <span className="text-slate-400">/</span>
-        <span className="text-slate-700">Center Management</span>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-sm font-bold">
+          <Link to="/centers" className="inline-flex items-center gap-1 text-emerald-700 hover:text-emerald-800">
+            <ArrowLeft size={15} weight="bold" />
+            <span>Centers</span>
+          </Link>
+          <span className="text-slate-400">/</span>
+          <span className="text-slate-900 font-black">
+            {currentCenter?.name ?? "Center Management"}
+          </span>
+          {currentCenter?.slug && (
+            <span className="font-mono text-xs font-bold text-slate-500 bg-white border border-slate-200 px-2 py-0.5 rounded-lg">
+              {currentCenter.slug}
+            </span>
+          )}
+        </div>
       </div>
+
+      {/* Billing Contact & LTMS Setup (Matched with main branch) */}
+      <CenterOnboardingPanel tenantId={tenantId} />
 
       {/* Billing plan */}
       <div className="bg-white rounded-2xl border border-slate-200/90 shadow-card p-5 space-y-4">
@@ -294,8 +329,10 @@ export default function CenterDetailPage() {
         {billingError && <p className="text-xs font-bold text-red-600">{billingError}</p>}
       </div>
 
+      {/* Lanes, Commissioning Files & Hardware Unlock Keys */}
       <LaneManagement
         tenantId={tenantId}
+        centerSlug={currentCenter?.slug ?? tenantId}
         lanes={lanes}
         loading={lanesLoading}
         error={lanesError}
@@ -552,11 +589,13 @@ export default function CenterDetailPage() {
 
 function LaneManagement({
   tenantId,
+  centerSlug,
   lanes,
   loading,
   error,
 }: {
   tenantId: string;
+  centerSlug: string;
   lanes: Lane[];
   loading: boolean;
   error: boolean;
@@ -565,7 +604,9 @@ function LaneManagement({
   const [newLimit, setNewLimit] = useState("80");
   const [newLaneNumber, setNewLaneNumber] = useState("");
   const [message, setMessage] = useState<string | null>(null);
-  const [credential, setCredential] = useState<{ laneNumber: number; apiKey: string } | null>(null);
+  const [credential, setCredential] = useState<LaneCredential | null>(null);
+  const [unlockKey, setUnlockKey] = useState<(UnlockKeyResponse & { laneNumber: number }) | null>(null);
+  const [unlockCopied, setUnlockCopied] = useState(false);
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ["lanes", tenantId] });
@@ -593,11 +634,17 @@ function LaneManagement({
   });
 
   const issueCredential = useMutation({
+    gcTime: 0,
     mutationFn: (laneId: string) =>
       api.post<LaneCredentialResponse>(`/tenants/${tenantId}/lanes/${laneId}/credentials`).then((r) => r.data),
     onSuccess: (result, laneId) => {
       const lane = lanes.find((item) => item.id === laneId);
-      if (lane) setCredential({ laneNumber: lane.laneNumber, apiKey: result.rawKey });
+      setCredential({
+        id: result.id,
+        rawKey: result.rawKey,
+        centerSlug: result.centerSlug ?? centerSlug,
+        laneNumber: result.laneNumber ?? lane?.laneNumber ?? 1,
+      });
       refresh();
     },
     onError: () => setMessage("Unable to issue the credential. Try again."),
@@ -608,6 +655,20 @@ function LaneManagement({
       api.delete(`/tenants/${tenantId}/lanes/${laneId}/credentials/${credentialId}`),
     onSuccess: () => { setMessage("Credential revoked. The lane cannot upload until a new credential is issued."); refresh(); },
     onError: () => setMessage("Unable to revoke the credential. Try again."),
+  });
+
+  const issueUnlockKey = useMutation({
+    gcTime: 0,
+    mutationFn: (lane: Lane) =>
+      api.post<UnlockKeyResponse>(`/hardware-lock/lanes/${lane.id}/unlock-keys`).then((r) => ({
+        ...r.data,
+        laneNumber: lane.laneNumber,
+      })),
+    onSuccess: (data) => {
+      setUnlockCopied(false);
+      setUnlockKey(data);
+    },
+    onError: () => setMessage("Unable to issue the hardware unlock key. Try again."),
   });
 
   const createLane = () => {
@@ -626,6 +687,12 @@ function LaneManagement({
       return;
     }
     addLane.mutate({ laneNumber, dailyUploadLimit: limit });
+  };
+
+  const copyUnlockKey = async () => {
+    if (!unlockKey) return;
+    await navigator.clipboard.writeText(unlockKey.unlockKey);
+    setUnlockCopied(true);
   };
 
   return (
@@ -683,6 +750,64 @@ function LaneManagement({
         {message && <p role="status" className="text-xs font-semibold text-slate-600">{message}</p>}
       </div>
 
+      {/* Hardware Unlock Key Banner */}
+      <AnimatePresence>
+        {unlockKey && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            className="overflow-hidden border-b border-amber-200 bg-amber-50/90"
+          >
+            <div className="p-5 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-amber-100 border border-amber-300 flex items-center justify-center text-amber-700 flex-shrink-0">
+                    <LockKeyOpen size={18} weight="fill" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-black text-amber-950">
+                      {centerSlug} · Lane {unlockKey.laneNumber} Hardware Unlock Key
+                    </h3>
+                    <p className="text-xs font-semibold text-amber-800 mt-0.5">
+                      One-time hardware-unlock key. Give it only to the authorized technician; it expires in 7 days and a replacement invalidates it.
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <code className="block break-all rounded-xl bg-slate-950 text-amber-300 p-3.5 text-xs sm:text-sm font-mono select-all border border-slate-800">
+                {unlockKey.unlockKey}
+              </code>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs font-bold text-amber-900">
+                  Expires: {new Date(unlockKey.expiresAt).toLocaleString()}
+                </p>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={copyUnlockKey}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-700 hover:bg-amber-800 px-3.5 py-2 text-xs font-extrabold text-white transition-colors cursor-pointer"
+                  >
+                    {unlockCopied ? <Check size={14} weight="bold" /> : <Copy size={14} weight="bold" />}
+                    <span>{unlockCopied ? "Copied" : "Copy unlock key"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUnlockKey(null);
+                      issueUnlockKey.reset();
+                    }}
+                    className="rounded-xl border border-amber-300 bg-white hover:bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 transition-colors cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {loading ? (
         <p className="px-5 py-8 text-center text-sm font-semibold text-slate-400">Loading lanes…</p>
       ) : error ? (
@@ -691,7 +816,7 @@ function LaneManagement({
         </p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-sm min-w-[680px]">
+          <table className="w-full text-sm min-w-[760px]">
             <thead className="bg-slate-50/90 border-b border-slate-200/80 text-[11px] text-slate-500 uppercase tracking-wider">
               <tr>
                 {["Lane", "Today", "Last activity", "Status", "Desktop credential", ""].map((heading) => (
@@ -706,12 +831,18 @@ function LaneManagement({
                 <LaneRow
                   key={lane.id}
                   lane={lane}
-                  saving={updateLane.isPending || issueCredential.isPending || revokeCredential.isPending}
+                  saving={
+                    updateLane.isPending ||
+                    issueCredential.isPending ||
+                    revokeCredential.isPending ||
+                    issueUnlockKey.isPending
+                  }
                   onSetActive={(active) => updateLane.mutate({ laneId: lane.id, body: { active } })}
                   onSetLimit={(dailyUploadLimit) => updateLane.mutate({ laneId: lane.id, body: { dailyUploadLimit } })}
                   onIssue={() => issueCredential.mutate(lane.id)}
                   onRotate={() => issueCredential.mutate(lane.id)}
                   onRevoke={() => lane.credentialId && revokeCredential.mutate({ laneId: lane.id, credentialId: lane.credentialId })}
+                  onUnlockKey={() => issueUnlockKey.mutate(lane)}
                 />
               ))}
               {lanes.length === 0 && (
@@ -729,9 +860,11 @@ function LaneManagement({
       <AnimatePresence>
         {credential && (
           <CredentialDialog
-            laneNumber={credential.laneNumber}
-            apiKey={credential.apiKey}
-            onClose={() => setCredential(null)}
+            credential={credential}
+            onClose={() => {
+              setCredential(null);
+              issueCredential.reset();
+            }}
           />
         )}
       </AnimatePresence>
@@ -747,6 +880,7 @@ function LaneRow({
   onIssue,
   onRotate,
   onRevoke,
+  onUnlockKey,
 }: {
   lane: Lane;
   saving: boolean;
@@ -755,6 +889,7 @@ function LaneRow({
   onIssue: () => void;
   onRotate: () => void;
   onRevoke: () => void;
+  onUnlockKey: () => void;
 }) {
   const [limit, setLimit] = useState(String(lane.dailyUploadLimit));
   useEffect(() => setLimit(String(lane.dailyUploadLimit)), [lane.dailyUploadLimit]);
@@ -820,15 +955,24 @@ function LaneRow({
                 type="button"
                 onClick={onRotate}
                 disabled={saving}
-                className="rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 px-2.5 py-1 text-xs font-bold text-sky-800 disabled:opacity-50"
+                className="rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 px-2.5 py-1 text-xs font-bold text-sky-800 disabled:opacity-50 cursor-pointer"
               >
                 Rotate key
               </button>
               <button
                 type="button"
+                onClick={onUnlockKey}
+                disabled={saving}
+                className="inline-flex items-center gap-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2.5 py-1 text-xs font-bold text-amber-800 disabled:opacity-50 cursor-pointer"
+              >
+                <LockKeyOpen size={13} weight="bold" />
+                <span>Hardware unlock key</span>
+              </button>
+              <button
+                type="button"
                 onClick={onRevoke}
                 disabled={saving}
-                className="rounded-lg bg-red-50 hover:bg-red-100 border border-red-200 px-2.5 py-1 text-xs font-bold text-red-700 disabled:opacity-50"
+                className="rounded-lg bg-red-50 hover:bg-red-100 border border-red-200 px-2.5 py-1 text-xs font-bold text-red-700 disabled:opacity-50 cursor-pointer"
               >
                 Revoke
               </button>
@@ -838,7 +982,7 @@ function LaneRow({
               type="button"
               onClick={onIssue}
               disabled={saving}
-              className="rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 text-xs font-bold text-emerald-800 disabled:opacity-50"
+              className="rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 text-xs font-bold text-emerald-800 disabled:opacity-50 cursor-pointer"
             >
               Issue key
             </button>
@@ -850,18 +994,27 @@ function LaneRow({
 }
 
 function CredentialDialog({
-  laneNumber,
-  apiKey,
+  credential,
   onClose,
 }: {
-  laneNumber: number;
-  apiKey: string;
+  credential: LaneCredential;
   onClose: () => void;
 }) {
   const [copied, setCopied] = useState(false);
+
   const copy = async () => {
-    await navigator.clipboard.writeText(apiKey);
+    await navigator.clipboard.writeText(credential.rawKey);
     setCopied(true);
+  };
+
+  const download = () => {
+    const { filename, contents } = laneCommissioningFile(credential, window.location.origin);
+    const url = URL.createObjectURL(new Blob([contents], { type: "text/plain;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
@@ -881,26 +1034,34 @@ function CredentialDialog({
         className="w-full max-w-xl rounded-2xl bg-white border border-slate-200 p-6 shadow-2xl space-y-4"
       >
         <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 flex-shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600 flex-shrink-0">
             <Key size={20} weight="fill" />
           </div>
           <div>
-            <h2 id="credential-title" className="font-black text-base text-slate-900">
-              Lane {laneNumber} desktop credential
+            <h2 id="credential-title" className="font-black text-base text-slate-900 font-mono">
+              {credential.centerSlug} · Lane {credential.laneNumber}
             </h2>
             <p className="mt-1 text-xs sm:text-sm font-semibold text-amber-800">
-              Copy this key now. It will not be shown again.
+              Download the commissioning file or copy the one-time key before closing.
             </p>
           </div>
         </div>
-        <code className="block break-all rounded-xl bg-slate-950 text-emerald-300 p-3.5 text-xs font-mono select-all border border-slate-800">
-          {apiKey}
+        <code className="block break-all rounded-xl bg-slate-950 text-emerald-300 p-3.5 text-xs sm:text-sm font-mono select-all border border-slate-800">
+          {credential.rawKey}
         </code>
-        <div className="flex flex-wrap justify-end gap-2.5">
+        <div className="flex flex-wrap justify-end gap-2.5 pt-1">
+          <button
+            type="button"
+            onClick={download}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-4 py-2.5 text-sm font-extrabold text-white shadow-sm transition-all cursor-pointer"
+          >
+            <DownloadSimple size={16} weight="bold" />
+            <span>Download commissioning file</span>
+          </button>
           <button
             type="button"
             onClick={copy}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-4 py-2 text-sm font-extrabold text-white shadow-sm transition-all cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 px-4 py-2.5 text-sm font-extrabold text-white shadow-sm transition-all cursor-pointer"
           >
             {copied ? <Check size={16} weight="bold" /> : <Copy size={16} weight="bold" />}
             <span>{copied ? "Copied" : "Copy key"}</span>
@@ -908,7 +1069,7 @@ function CredentialDialog({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+            className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
           >
             I saved it
           </button>

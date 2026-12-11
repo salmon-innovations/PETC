@@ -203,6 +203,18 @@ export interface CameraInfo {
   resolution: string;
 }
 
+export interface WindowsCameraDevice {
+  name: string;
+  status: string;
+  class: string;
+  instance_id: string;
+}
+
+export interface CameraScanResult {
+  cameras: CameraInfo[];
+  device_manager: WindowsCameraDevice[];
+}
+
 export interface PrinterSettings {
   type: "mock" | "serial_escpos";
   port: string;
@@ -593,6 +605,18 @@ export const sidecarClient = {
   async listCameras(): Promise<CameraInfo[]> {
     const c = await client();
     const { data } = await c.get("/api/v1/cameras");
+    return data;
+  },
+
+  async scanCameras(): Promise<CameraScanResult> {
+    const c = await client();
+    const { data } = await c.get("/api/v1/cameras/scan");
+    return data;
+  },
+
+  async scanPrinters(): Promise<SerialPortInfo[]> {
+    const c = await client();
+    const { data } = await c.get("/api/v1/printers/scan");
     return data;
   },
 

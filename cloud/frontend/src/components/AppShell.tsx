@@ -6,7 +6,6 @@ import {
   ChartLineUp,
   CloudArrowUp,
   Buildings,
-  Key,
   Gear,
   SignOut,
   CalendarBlank,
@@ -22,10 +21,9 @@ import {
 import { useAuthStore } from "../store/authStore";
 
 const NAV = [
-  { to: "/dashboard",   label: "Operations",  Icon: ChartLineUp,  desc: "Live fleet & metrics" },
+  { to: "/dashboard",   label: "Dashboard",   Icon: ChartLineUp,  desc: "Live fleet & metrics" },
   { to: "/submissions", label: "Submissions", Icon: CloudArrowUp, desc: "LTMS filing queue" },
-  { to: "/centers",     label: "Centers",     Icon: Buildings,    desc: "Stations & wallets" },
-  { to: "/licenses",    label: "API Keys",    Icon: Key,          desc: "Lane credentials" },
+  { to: "/centers",     label: "Centers",     Icon: Buildings,    desc: "Stations, keys & wallets" },
   { to: "/settings",    label: "Settings",    Icon: Gear,         desc: "Platform & roles" },
 ];
 
@@ -60,14 +58,8 @@ function getRouteMeta(pathname: string) {
     case "/centers":
       return {
         title: "Emission Testing Centers",
-        subtitle: "Provision centers, monitor balances, and manage active lanes",
+        subtitle: "Provision centers, manage lanes, issue credentials, and monitor balances",
         Icon: Buildings,
-      };
-    case "/licenses":
-      return {
-        title: "API Key Licenses",
-        subtitle: "Issue commissioning files, hardware unlock keys, and revoke credentials",
-        Icon: Key,
       };
     case "/settings":
       return {

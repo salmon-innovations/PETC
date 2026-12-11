@@ -41,6 +41,7 @@ function downloadCommissioningFile(license: NewLicenseResponse) {
     `petc.expected.lane=${license.laneNumber}`,
     `petc.update.url=${updateUrl}`,
     "petc.enforce.hardware=true",
+    "petc.desktop.kiosk=true",
     "",
   ].join("\n");
 
