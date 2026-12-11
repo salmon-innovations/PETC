@@ -24,6 +24,12 @@ interface CenterUser {
 
 interface CenterUsersResponse { eligible: boolean; users: CenterUser[]; }
 
+interface Lane {
+  id: string;
+  laneNumber: number;
+  active: boolean;
+}
+
 const roles: Array<{ value: Role; label: string }> = [
   { value: "operator", label: "Operator" },
   { value: "cashier", label: "Cashier" },
@@ -38,6 +44,7 @@ export default function CenterUsersPage() {
   const [fullName, setFullName] = useState("");
   const [temporaryPassword, setTemporaryPassword] = useState("");
   const [role, setRole] = useState<Role>("operator");
+  const [laneId, setLaneId] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   const { data: centers = [] } = useQuery<Center[]>({
@@ -49,10 +56,15 @@ export default function CenterUsersPage() {
     queryFn: () => api.get<CenterUsersResponse>(`/tenants/${tenantId}/users`).then((r) => r.data),
     enabled: Boolean(tenantId),
   });
+  const { data: lanes = [] } = useQuery<Lane[]>({
+    queryKey: ["center-user-lanes", tenantId],
+    queryFn: () => api.get<Lane[]>(`/tenants/${tenantId}/lanes`).then((r) => r.data),
+    enabled: Boolean(tenantId),
+  });
   const refresh = () => qc.invalidateQueries({ queryKey: ["center-users", tenantId] });
 
   const create = useMutation({
-    mutationFn: () => api.post<CenterUser>(`/tenants/${tenantId}/users`, { email, fullName, temporaryPassword, role }),
+    mutationFn: () => api.post<CenterUser>(`/tenants/${tenantId}/users`, { email, fullName, temporaryPassword, role, laneId }),
     onSuccess: () => { setEmail(""); setFullName(""); setTemporaryPassword(""); setError(null); refresh(); },
     onError: (e: any) => setError(e?.response?.data?.message ?? "Could not create the center user."),
   });
@@ -85,7 +97,7 @@ export default function CenterUsersPage() {
         Emission testing center
         <select
           value={tenantId}
-          onChange={(e) => { setTenantId(e.target.value); setError(null); }}
+          onChange={(e) => { setTenantId(e.target.value); setLaneId(""); setError(null); }}
           className="mt-1.5 block w-full rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-sm font-semibold text-slate-800 focus:bg-white focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
         >
           <option value="">Select a center</option>
@@ -161,8 +173,22 @@ export default function CenterUsersPage() {
                 <option key={item.value} value={item.value}>{item.label}</option>
               ))}
             </select>
+            <label className="col-span-full text-xs font-extrabold uppercase tracking-wider text-slate-600">
+              Active lane
+              <select
+                required
+                value={laneId}
+                onChange={(e) => setLaneId(e.target.value)}
+                className="mt-1.5 block w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold normal-case tracking-normal text-slate-800 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+              >
+                <option value="">Select active lane</option>
+                {lanes.filter((lane) => lane.active).map((lane) => (
+                  <option key={lane.id} value={lane.id}>Lane {lane.laneNumber}</option>
+                ))}
+              </select>
+            </label>
             <button
-              disabled={!canProvision || create.isPending}
+              disabled={!canProvision || !laneId || create.isPending}
               className="col-span-full justify-self-start rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-5 py-2.5 text-sm font-extrabold text-white shadow-sm disabled:cursor-not-allowed disabled:opacity-50 transition-all cursor-pointer"
             >
               Create user
