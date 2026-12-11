@@ -123,7 +123,30 @@ jobs:
             --service "${{ vars.ECS_SERVICE }}" \
             --task-definition "$TASK_DEFINITION_ARN" \
             --desired-count "$DESIRED_COUNT" >/dev/null
-          aws ecs wait services-stable --cluster "${{ vars.ECS_CLUSTER }}" --services "${{ vars.ECS_SERVICE }}"
+          if ! aws ecs wait services-stable --cluster "${{ vars.ECS_CLUSTER }}" --services "${{ vars.ECS_SERVICE }}"; then
+            echo "::error::ECS service did not reach a stable state. Recent service events follow."
+            aws ecs describe-services \
+              --cluster "${{ vars.ECS_CLUSTER }}" \
+              --services "${{ vars.ECS_SERVICE }}" \
+              --query 'services[0].{runningCount:runningCount,pendingCount:pendingCount,desiredCount:desiredCount,events:events[0:10].[createdAt,message]}' \
+              --output json || true
+            STOPPED_TASKS=$(aws ecs list-tasks \
+              --cluster "${{ vars.ECS_CLUSTER }}" \
+              --service-name "${{ vars.ECS_SERVICE }}" \
+              --desired-status STOPPED \
+              --max-results 10 \
+              --query 'taskArns' \
+              --output text || true)
+            if [ -n "$STOPPED_TASKS" ] && [ "$STOPPED_TASKS" != "None" ]; then
+              echo "Stopped task diagnostics:"
+              aws ecs describe-tasks \
+                --cluster "${{ vars.ECS_CLUSTER }}" \
+                --tasks $STOPPED_TASKS \
+                --query 'tasks[].{taskArn:taskArn,lastStatus:lastStatus,stoppedReason:stoppedReason,stopCode:stopCode,containers:containers[].{name:name,lastStatus:lastStatus,exitCode:exitCode,reason:reason}}' \
+                --output json || true
+            fi
+            exit 1
+          fi
           ACTIVE_TASK_DEFINITION=$(aws ecs describe-services --cluster "${{ vars.ECS_CLUSTER }}" --services "${{ vars.ECS_SERVICE }}" --query 'services[0].taskDefinition' --output text)
           test "$ACTIVE_TASK_DEFINITION" = "$TASK_DEFINITION_ARN"
 
