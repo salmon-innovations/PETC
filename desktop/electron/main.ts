@@ -143,8 +143,10 @@ async function loadOrCommission(): Promise<CommissioningConfig | null> {
     : "";
   const devPath = path.join(__dirname, "..", "..", "petc.properties");
   const candidate = configuredPath
-    || (fs.existsSync(installedPath) ? installedPath : "")
     || (installerPath && fs.existsSync(installerPath) ? installerPath : "")
+    // A configuration selected during installation is the center's intended
+    // identity. Prefer it over an old per-user import left by a prior install.
+    || (fs.existsSync(installedPath) ? installedPath : "")
     || (!app.isPackaged && fs.existsSync(devPath) ? devPath : "");
 
   if (candidate) {

@@ -9,6 +9,8 @@
 ; the installer; customUnInit below remains available to the uninstaller.
 !ifndef BUILD_UNINSTALLER
 Var PetcCommissionDialog
+Var PetcCommissionFileField
+Var PetcCommissionBrowseButton
 Var PetcCloudUrlField
 Var PetcCloudKeyField
 Var PetcCenterField
@@ -17,6 +19,7 @@ Var PetcCloudUrl
 Var PetcCloudKey
 Var PetcExpectedCenter
 Var PetcExpectedLane
+Var PetcCommissionFile
 
 ; electron-builder's NSIS template invokes this hook after installation
 ; directory selection, while the installer is elevated for per-machine setup.
@@ -33,34 +36,60 @@ Function PetcCommissioningCreate
   ${If} $PetcCommissionDialog == error
     Abort
   ${EndIf}
-  ${NSD_CreateLabel} 0 0 100% 28u "Optional cloud commissioning (recommended now; required before testing)."
+  ${NSD_CreateLabel} 0 0 100% 12u "Select the issued petc.properties file (recommended)."
   Pop $0
-  ${NSD_CreateLabel} 0 32u 100% 10u "Cloud URL"
+  ${NSD_CreateText} 0 14u 72% 12u ""
+  Pop $PetcCommissionFileField
+  ${NSD_CreateButton} 76% 14u 24% 12u "Browse..."
+  Pop $PetcCommissionBrowseButton
+  ${NSD_OnClick} $PetcCommissionBrowseButton PetcSelectCommissioningFile
+  ${NSD_CreateLabel} 0 32u 100% 10u "Or enter all cloud commissioning fields manually."
   Pop $0
-  ${NSD_CreateText} 0 44u 100% 12u ""
+  ${NSD_CreateLabel} 0 44u 100% 10u "Cloud URL"
+  Pop $0
+  ${NSD_CreateText} 0 56u 100% 12u ""
   Pop $PetcCloudUrlField
-  ${NSD_CreateLabel} 0 60u 100% 10u "Issued lane key"
+  ${NSD_CreateLabel} 0 72u 100% 10u "Issued lane key"
   Pop $0
-  ${NSD_CreatePassword} 0 72u 100% 12u ""
+  ${NSD_CreatePassword} 0 84u 100% 12u ""
   Pop $PetcCloudKeyField
-  ${NSD_CreateLabel} 0 88u 48% 10u "Expected center ID"
+  ${NSD_CreateLabel} 0 100u 48% 10u "Expected center ID"
   Pop $0
-  ${NSD_CreateText} 0 100u 48% 12u ""
+  ${NSD_CreateText} 0 112u 48% 12u ""
   Pop $PetcCenterField
-  ${NSD_CreateLabel} 52% 88u 48% 10u "Expected lane number"
+  ${NSD_CreateLabel} 52% 100u 48% 10u "Expected lane number"
   Pop $0
-  ${NSD_CreateText} 52% 100u 48% 12u ""
+  ${NSD_CreateText} 52% 112u 48% 12u ""
   Pop $PetcLaneField
   nsDialogs::Show
 FunctionEnd
 
+Function PetcSelectCommissioningFile
+  nsDialogs::SelectFileDialog open "" "PETC properties (*.properties)|*.properties|All files (*.*)|*.*"
+  Pop $0
+  StrCmp $0 error petc_file_selection_done
+  ${NSD_SetText} $PetcCommissionFileField $0
+petc_file_selection_done:
+FunctionEnd
+
 Function PetcCommissioningLeave
+  ${NSD_GetText} $PetcCommissionFileField $PetcCommissionFile
   ${NSD_GetText} $PetcCloudUrlField $PetcCloudUrl
   ${NSD_GetText} $PetcCloudKeyField $PetcCloudKey
   ${NSD_GetText} $PetcCenterField $PetcExpectedCenter
   ${NSD_GetText} $PetcLaneField $PetcExpectedLane
-  ; All blank is intentional: the first-run Electron wizard can validate the
-  ; connection. A partly-entered identity is never written.
+  ; A selected issued file is copied as-is. Never combine it with manually
+  ; entered fields, which could produce a mismatched workstation identity.
+  StrCmp $PetcCommissionFile "" petc_manual_commissioning
+  IfFileExists "$PetcCommissionFile" 0 petc_commission_file_missing
+  StrCmp $PetcCloudUrl "" 0 petc_commission_mixed
+  StrCmp $PetcCloudKey "" 0 petc_commission_mixed
+  StrCmp $PetcExpectedCenter "" 0 petc_commission_mixed
+  StrCmp $PetcExpectedLane "" 0 petc_commission_mixed
+  Return
+petc_manual_commissioning:
+  ; All blank is intentional: first launch will require the issued file. A
+  ; partly-entered identity is never written.
   StrCmp $PetcCloudUrl "" petc_commission_empty petc_commission_check
 petc_commission_empty:
   StrCmp $PetcCloudKey "" 0 petc_commission_incomplete
@@ -74,6 +103,12 @@ petc_commission_check:
   Return
 petc_commission_incomplete:
   MessageBox MB_ICONSTOP "Enter all cloud commissioning fields or leave all fields blank to complete commissioning on first run."
+  Abort
+petc_commission_file_missing:
+  MessageBox MB_ICONSTOP "The selected petc.properties file does not exist. Select a valid issued file or leave all fields blank."
+  Abort
+petc_commission_mixed:
+  MessageBox MB_ICONSTOP "Select a petc.properties file or enter the manual fields, not both."
   Abort
 FunctionEnd
 !endif
@@ -94,6 +129,10 @@ petc_config_backup_done:
   CopyFiles /SILENT "$APPDATA\PETC Desktop\petc.properties.upgrade" "$INSTDIR\petc.properties"
   Delete "$APPDATA\PETC Desktop\petc.properties.upgrade"
 petc_config_restore_done:
+  StrCmp $PetcCommissionFile "" petc_config_manual
+  CopyFiles /SILENT "$PetcCommissionFile" "$INSTDIR\petc.properties"
+  Goto petc_config_write_done
+petc_config_manual:
   ; Write directly while NSIS has administrator rights. Do not echo/log any
   ; field, particularly the issued lane key.
   StrCmp $PetcCloudUrl "" petc_config_write_done
