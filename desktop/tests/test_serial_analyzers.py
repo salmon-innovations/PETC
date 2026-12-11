@@ -388,6 +388,31 @@ def test_cartesykj_reopens_port_and_sends_one_request_per_test(monkeypatch):
     assert analyzer.poll_command() is None
 
 
+def test_cartesykj_live_reading_is_available_before_result_is_consumed():
+    """The Run Test live endpoint must be able to show the MQ-550 frame."""
+    class _ConnectedSerial:
+        is_open = True
+
+    analyzer = CartesykjGasAnalyzer(port="STUB", serial_no="MQ550-LIVE-001")
+    analyzer._serial = _ConnectedSerial()
+    token = "mq550-live-session"
+    ready = threading.Event()
+    analyzer._pending[token] = ready
+    analyzer.start_command()
+
+    result = analyzer.parse_frame(MQ550_CAPTURE)
+    assert result is not None
+    analyzer._deliver(result)
+
+    live = analyzer.live_result(token)
+    assert live is not None
+    assert live.reading.co_pct == pytest.approx(0.14)
+    assert live.reading.hc_ppm == pytest.approx(252)
+
+    # The final capture still receives the exact same physical frame.
+    assert analyzer.read_result(token).raw_bytes == MQ550_CAPTURE
+
+
 def test_cartesykj_accepts_valid_all_zero_measurement():
     zero_values = (0, 0, 0, 0, 0, 0, 0)
     frame = b"\x06" + (b"\x00\x00" * 7) + cartesykj_checksum(zero_values).to_bytes(2, "big")

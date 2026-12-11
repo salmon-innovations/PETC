@@ -5,7 +5,7 @@
 from pathlib import Path
 import sys
 
-from PyInstaller.utils.hooks import collect_data_files
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 
 block_cipher = None
 # SPECPATH is the desktop/installer directory because this spec lives there.
@@ -15,7 +15,10 @@ sidecar_dir = desktop_dir / 'sidecar'
 a = Analysis(
     [str(sidecar_dir / 'launcher.py')],
     pathex=[str(sidecar_dir)],
-    binaries=[],
+    # OpenCV imports NumPy's extension modules at runtime.  Collect the NumPy
+    # package and native binaries explicitly so the frozen sidecar does not
+    # fail with ``numpy._core._exceptions`` on a client workstation.
+    binaries=collect_dynamic_libs('numpy') + collect_dynamic_libs('cv2'),
     datas=[
         (str(sidecar_dir / 'petc'), 'petc'),
     ] + (collect_data_files('tzdata') if sys.platform == 'win32' else []),
@@ -40,6 +43,9 @@ a = Analysis(
         'alembic',
         'alembic.runtime.migration',
         'alembic.operations',
+        # Imported dynamically by current OpenCV/NumPy wheels.  This is the
+        # module missing from the affected 0.1.31 sidecar build.
+        'numpy._core._exceptions',
     ],
     hookspath=[],
     hooksconfig={},

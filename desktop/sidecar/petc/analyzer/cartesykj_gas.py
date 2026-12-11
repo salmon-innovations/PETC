@@ -18,9 +18,12 @@ from __future__ import annotations
 
 import threading
 import time
+import logging
 
 from .base import AnalyzerResult, FuelType, GasReading
 from .serial_base import SerialAnalyzer
+
+logger = logging.getLogger(__name__)
 
 CURRENT_ANALYSIS_REQUEST = b"\x03"
 ACK = 0x06
@@ -95,6 +98,7 @@ class CartesykjGasAnalyzer(SerialAnalyzer):
             self.connect()
             if self._serial is not None:
                 self._serial.reset_input_buffer()
+            logger.info("MQ-550 gas capture started on %s", self._port)
             return super().start_test(fuel_type)
 
     def start_command(self) -> bytes | None:
@@ -117,6 +121,12 @@ class CartesykjGasAnalyzer(SerialAnalyzer):
             if reading is None:
                 continue
             self._stop_polling()
+            logger.info(
+                "MQ-550 live gas reading received on %s (CO=%.2f%%, HC=%.0f ppm)",
+                self._port,
+                reading.co_pct,
+                reading.hc_ppm,
+            )
             return AnalyzerResult(
                 fuel_type=FuelType.GAS,
                 reading=reading,

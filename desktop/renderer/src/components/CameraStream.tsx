@@ -12,9 +12,9 @@ export type CameraStreamHandle = {
   captureVerificationSet: () => Promise<{ visible: Blob; composite: Blob } | null>;
 };
 
-// The first view is a tight crop; the final view shows twice its field of
-// view (0.5x relative). A standard webcam cannot see beyond its full sensor.
-const VERIFICATION_ZOOMS = [2, 1.5, 1.25, 1] as const;
+// Keep every retained verification frame at the full camera sensor size. The
+// stored snapshot must show the same field of view as the live viewfinder.
+const VERIFICATION_ZOOMS = [1, 1, 1, 1] as const;
 
 function jpegBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob | null> {
   return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));

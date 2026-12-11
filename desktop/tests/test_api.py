@@ -91,6 +91,31 @@ def test_commissioning_rejects_calls_without_electron_capability(client):
     assert response.status_code == 403
 
 
+def test_stop_analyzer_retains_connection_between_completed_tests(client):
+    """Stopping a completed acquisition must not close the active COM port."""
+    from petc.api import server
+
+    class ConnectedAnalyzer:
+        def __init__(self):
+            self.disconnect_calls = 0
+
+        def disconnect(self):
+            self.disconnect_calls += 1
+
+    analyzer = ConnectedAnalyzer()
+    previous = server._analyzer
+    server._analyzer = analyzer
+    try:
+        response = client.post("/api/v1/analyzer/stop")
+    finally:
+        server._analyzer = previous
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "stopped"
+    assert "retained" in response.json()["message"]
+    assert analyzer.disconnect_calls == 0
+
+
 def test_reconfiguration_requires_manager_but_initial_commissioning_does_not(client, monkeypatch, tmp_path):
     from petc.config import write_config
     from petc.api import server

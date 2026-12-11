@@ -40,7 +40,22 @@ export default function CommissioningPage() {
   // from Settings; the sidecar also requires its Electron-only capability.
   if (status?.configured && !status.commissioningRequired && !user) return <Navigate to="/login" replace />;
   if (status?.configured && !status.commissioningRequired && user && !["manager", "tenant_admin"].includes(user.role)) {
-    return <div className="min-h-screen grid place-items-center text-sm text-gray-700">Cloud reconfiguration requires a PETC manager or tenant administrator.</div>;
+    return (
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-6">
+        <section className="w-full max-w-xl rounded-xl bg-white p-7 shadow space-y-4">
+          <div>
+            <h1 className="text-xl font-bold text-gray-900">Administrator access required</h1>
+            <p className="mt-2 text-sm leading-6 text-gray-700">
+              This workstation is already commissioned. Replacing its cloud URL, lane key, center, or lane is restricted to a PETC Manager or Center Administrator.
+            </p>
+          </div>
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            You are signed in as <strong className="capitalize">{user.role.replace("_", " ")}</strong>. Sign out, then sign in with a Manager or Center Administrator account assigned to this center and lane.
+          </div>
+          <Link className="inline-flex rounded bg-blue-700 px-4 py-2 text-sm font-medium text-white" to="/profile">Open profile / sign out</Link>
+        </section>
+      </div>
+    );
   }
 
   return (

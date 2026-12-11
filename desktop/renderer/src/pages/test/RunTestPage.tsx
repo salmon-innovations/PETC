@@ -71,27 +71,10 @@ function analyzerSourceLabel(type: string, fuelType: string, port: string): stri
   };
   const brand = brandByType[type] ?? type;
   if (type === "mock") {
-    return fuelType === "DIESEL" ? "Mock analyzer - six-test demonstration" : "Mock analyzer - gas emission sampling";
+    return "Real analyzer configuration required";
   }
   const adapter = fuelType === "DIESEL" ? "Diesel Opacimeter" : "Gas Analyzer";
   return `${brand} / ${adapter} / ${port}`;
-}
-
-function mockGasReadings(): Record<string, number | null> {
-  const elapsed = Date.now() / 1000;
-  const pulse = Math.max(0, Math.sin(elapsed * 1.7));
-  const spike = Math.floor(elapsed * 2) % 9 <= 1 ? 1 : 0;
-  const ripple = Math.sin(elapsed * 4.3);
-  return {
-    co_pct: Number((0.08 + pulse * 0.05 + spike * 0.09).toFixed(2)),
-    hc_ppm: Math.round(55 + pulse * 35 + spike * 95),
-    co2_pct: Number((13.4 + pulse * 0.9 + ripple * 0.2).toFixed(1)),
-    o2_pct: Number(Math.max(0.1, 0.9 - pulse * 0.35 - spike * 0.25).toFixed(1)),
-    lambda_value: Number((0.992 + ripple * 0.012 - spike * 0.018).toFixed(3)),
-    no_ppm: Math.round(spike * 18 + pulse * 5),
-    rpm: Math.round(850 + pulse * 850 + spike * 1250),
-    oil_temp_c: Number((82 + pulse * 2 + spike * 0.8).toFixed(1)),
-  };
 }
 
 export default function RunTestPage() {
@@ -170,7 +153,7 @@ export default function RunTestPage() {
   const hardwareMessage = !analyzerSettings
     ? "Checking analyzer settings..."
     : isMock
-      ? ""
+      ? "Configure and connect a real analyzer in Settings before starting a test."
       : statusError || !systemStatus?.analyzerConnected
         ? "Analyzer disconnected. Connect the serial cable and reconnect in Settings."
         : "";
@@ -214,8 +197,7 @@ export default function RunTestPage() {
       }
 
       if (values.fuelType === "GAS") {
-        if (isMock) setGasLiveReadings(mockGasReadings());
-        setGasStatusMessage("Live gas readings are updating. Press Stop Machine to finish and save the result.");
+        setGasStatusMessage("Waiting for a live gas reading from the analyzer. Stop Machine saves the latest received frame.");
         return null;
       }
 
@@ -300,12 +282,7 @@ export default function RunTestPage() {
         }
       } catch (err) {
         if (!alive) return;
-        if (isMock) {
-          setGasLiveReadings(mockGasReadings());
-          setGasStatusMessage("Live gas readings are updating. Press Stop Machine to finish and save the result.");
-        } else {
-          setGasStatusMessage("Waiting for live analyzer data...");
-        }
+        setGasStatusMessage("Waiting for live analyzer data...");
       }
     };
 
@@ -315,7 +292,7 @@ export default function RunTestPage() {
       alive = false;
       window.clearInterval(interval);
     };
-  }, [gasSessionToken, isDiesel, isMock, step]);
+  }, [gasSessionToken, isDiesel, step]);
 
   // Action to snap photo after result is obtained
   const handleSnapPhoto = async () => {
@@ -384,8 +361,15 @@ export default function RunTestPage() {
     const token = activeToken.current;
 
     if (token && !isDiesel) {
-      setGasStatusMessage("Stopping machine and saving the latest gas result...");
+      setGasStatusMessage("Checking the latest live gas frame before stopping the analyzer...");
       try {
+        const live = await sidecarClient.getLiveResult(token);
+        if (!live?.readings) {
+          await sidecarClient.abortTest(token);
+          activeToken.current = null;
+          await sidecarClient.stopAnalyzer();
+          throw new Error("No live gas reading was received from the machine. The test was stopped without saving a result.");
+        }
         const data = await sidecarClient.getResult(token);
         activeToken.current = null;
         setCaptureSequence(data.captureSequence ?? null);
@@ -437,6 +421,12 @@ export default function RunTestPage() {
   const totalAverageK =
     captureSequence?.average ??
     (result?.readings?.k != null ? result.readings.k : null);
+  const capturedPlate = plate.trim() || "—";
+  const capturedK = totalAverageK != null ? totalAverageK.toFixed(3) : "—";
+  const capturedCo = result?.readings?.co_pct != null ? `${result.readings.co_pct}%` : "—";
+  const capturedHc = result?.readings?.hc_ppm != null ? `${result.readings.hc_ppm} ppm` : "—";
+  const capturedLambda = result?.readings?.lambda_value != null ? String(result.readings.lambda_value) : "—";
+  const capturedRpm = result?.readings?.rpm != null ? `${result.readings.rpm} RPM` : "—";
 
   return (
     <motion.div
@@ -594,12 +584,12 @@ export default function RunTestPage() {
                 <span
                   className={
                     "absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full border-2 border-white " +
-                    ((systemStatus?.analyzerConnected || isMock) && !statusError ? "bg-emerald-500 shadow-glow-emerald" : "bg-red-500")
+                    (systemStatus?.analyzerConnected && !statusError ? "bg-emerald-500 shadow-glow-emerald" : "bg-red-500")
                   }
                 />
               </div>
               <span className="text-xs font-bold text-slate-700">
-                {isMock ? "Analyzer (Mock)" : "Analyzer"}
+                Analyzer
               </span>
             </div>
 
@@ -662,7 +652,7 @@ export default function RunTestPage() {
           running={step === "running"}
           awaitingResult={awaitingResult}
           error={step === "error" ? errorMessage : step === "idle" ? startMessage : ""}
-          simulated={isMock}
+          simulated={false}
           source={sourceLabel}
           onAccept={() => confirmResult.current?.()}
           onCancel={() => void cancelCapture()}
@@ -674,7 +664,7 @@ export default function RunTestPage() {
           photoCaptured={!!photoPreviewUrl || step === "done"}
           queuedForLtms={step === "done"}
           error={step === "error" ? errorMessage : step === "idle" ? startMessage : ""}
-          simulated={isMock}
+          simulated={false}
           source={sourceLabel}
           statusMessage={gasStatusMessage}
           onStart={handleSubmit((v) => startMutation.mutate(v))}
@@ -759,7 +749,7 @@ export default function RunTestPage() {
                 <div>
                   <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider block">PLATE NUMBER</span>
                   <span className="text-base font-black text-slate-900 font-mono uppercase">
-                    {plate || "ABC 1234"}
+                    {capturedPlate}
                   </span>
                 </div>
                 <div className="h-7 w-px bg-slate-200" />
@@ -767,14 +757,14 @@ export default function RunTestPage() {
                   <div>
                     <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider block">TOTAL AVERAGE K</span>
                     <span className="text-base font-black text-emerald-600 font-mono">
-                      {totalAverageK != null ? totalAverageK.toFixed(3) : "4.596"} m⁻¹
+                      {capturedK} m⁻¹
                     </span>
                   </div>
                 ) : (
                   <div>
                     <span className="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider block">CO / HC READINGS</span>
                     <span className="text-base font-black text-emerald-600 font-mono">
-                      CO: {result.readings?.co_pct ?? 0.12}% | HC: {result.readings?.hc_ppm ?? 85} ppm
+                      CO: {capturedCo} | HC: {capturedHc}
                     </span>
                   </div>
                 )}
@@ -812,10 +802,10 @@ export default function RunTestPage() {
                     </div>
                     <div className="absolute bottom-4 left-4 right-4 bg-black/75 backdrop-blur-md border border-white/20 rounded-xl px-4 py-2 text-xs text-white font-mono flex justify-between items-center">
                       <span>
-                        PLATE: {plate || "ABC 1234"} |{" "}
+                        PLATE: {capturedPlate} |{" "}
                         {isDiesel
-                          ? `K: ${totalAverageK?.toFixed(3) ?? "4.596"} m⁻¹`
-                          : `CO: ${result.readings?.co_pct ?? 0.12}% | HC: ${result.readings?.hc_ppm ?? 85} ppm`}
+                          ? `K: ${capturedK} m⁻¹`
+                          : `CO: ${capturedCo} | HC: ${capturedHc}`}
                       </span>
                       <span className="text-emerald-400 font-extrabold tracking-wider">READY FOR LTMS</span>
                     </div>
@@ -827,8 +817,8 @@ export default function RunTestPage() {
                       ref={cameraRef}
                       watermarkText={
                         isDiesel
-                          ? `PLATE: ${plate || "ABC 1234"} | AVG K: ${totalAverageK?.toFixed(3) ?? "4.596"} m⁻¹`
-                          : `PLATE: ${plate || "ABC 1234"} | CO: ${result.readings?.co_pct ?? 0.12}% | HC: ${result.readings?.hc_ppm ?? 85} ppm`
+                          ? `PLATE: ${capturedPlate} | AVG K: ${capturedK} m⁻¹`
+                          : `PLATE: ${capturedPlate} | CO: ${capturedCo} | HC: ${capturedHc}`
                       }
                     />
                   </div>
@@ -849,25 +839,25 @@ export default function RunTestPage() {
                   <div className="space-y-2 text-sm text-slate-600 border-t border-slate-200 pt-3">
                     <div className="flex justify-between">
                       <span className="text-slate-500">Plate Number:</span>
-                      <span className="font-black text-slate-900">{plate || "ABC 1234"}</span>
+                      <span className="font-black text-slate-900">{capturedPlate}</span>
                     </div>
                     {isDiesel ? (
                       <div className="flex justify-between">
                         <span className="text-slate-500">Total Opacity K:</span>
-                        <span className="font-extrabold text-emerald-600">{totalAverageK?.toFixed(3) ?? "4.596"} m⁻¹</span>
+                        <span className="font-extrabold text-emerald-600">{capturedK} m⁻¹</span>
                       </div>
                     ) : (
                       <>
                         <div className="flex justify-between">
                           <span className="text-slate-500">CO / HC:</span>
                           <span className="font-extrabold text-emerald-600">
-                            CO: {result.readings?.co_pct ?? 0.12}% | HC: {result.readings?.hc_ppm ?? 85} ppm
+                            CO: {capturedCo} | HC: {capturedHc}
                           </span>
                         </div>
                         <div className="flex justify-between">
                           <span className="text-slate-500">Lambda / RPM:</span>
                           <span className="font-bold text-slate-800">
-                            λ {result.readings?.lambda_value ?? 1.001} | {result.readings?.rpm ?? 2500} RPM
+                            λ {capturedLambda} | {capturedRpm}
                           </span>
                         </div>
                       </>

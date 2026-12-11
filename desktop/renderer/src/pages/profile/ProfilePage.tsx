@@ -124,8 +124,8 @@ export default function ProfilePage() {
   const { user, logout, updateProfile, changePassword, updateAvatar } = useAuthStore();
   const navigate = useNavigate();
 
-  const displayName  = user?.fullName  || "Mock PETC Operator";
-  const displayEmail = user?.email     || "operator@petc.local";
+  const displayName  = user?.fullName  || "Operator";
+  const displayEmail = user?.email     || "";
   const displayRole  = user?.role      || "operator";
 
   const initialColor = AVATAR_COLORS.find((c) => c.bg === user?.avatarColor) || AVATAR_COLORS[0];

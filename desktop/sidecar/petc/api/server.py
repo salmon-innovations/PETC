@@ -1066,13 +1066,19 @@ def abort_test(
 def stop_analyzer(
     analyzer: Analyzer = Depends(_get_analyzer),
 ) -> dict:
-    """Halt any active acquisition and reset/disconnect the analyzer serial port."""
-    try:
-        analyzer.disconnect()
-        return {"status": "stopped", "message": "Analyzer hardware stopped"}
-    except Exception as exc:
-        logger.warning("Error stopping analyzer hardware: %s", exc)
-        return {"status": "error", "message": "The analyzer could not be stopped. Check the hardware connection."}
+    """Finish acquisition without closing the configured analyzer connection.
+
+    A completed test does not require a serial-port reset.  Closing the port
+    here made both Gas and Diesel appear disconnected after every test, which
+    then required the operator to reconnect before starting the next vehicle.
+    Active sessions are cancelled through ``/test/{token}/abort`` instead.
+    """
+    del analyzer  # Keep the dependency/health check while preserving the COM session.
+    logger.info("Analyzer stop requested; retaining the configured serial connection")
+    return {
+        "status": "stopped",
+        "message": "Analyzer acquisition stopped; serial connection retained",
+    }
 
 
 @app.get("/api/v1/photos/{photo_id}")
@@ -1375,7 +1381,16 @@ def lookup_vehicle_v1(
             **response,
         }
 
-    # Local mock fallback
+    # Production must never manufacture a vehicle/owner record.  A failed live
+    # registry lookup stays visible as unavailable so the operator cannot test
+    # against hard-coded or demo identity data.
+    if is_production():
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Live vehicle registry is unavailable. Check the cloud connection and try again.",
+        )
+
+    # Local development fallback only.
     info = gov.find_vehicle(plate)
     if info is None:
         return {"found": False, "source": "LTMS", "vehicle": None, "owner": None, "fetchedAt": None}

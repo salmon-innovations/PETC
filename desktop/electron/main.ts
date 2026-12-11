@@ -300,6 +300,13 @@ function setupAutoUpdater(): void {
     log.warn("Automatic updates disabled: no update URL is configured");
     return;
   }
+  // A downloaded installer must only run after the operator explicitly chooses
+  // the update action in the UI.  In particular, do not attempt a silent
+  // elevation/install while the application is closing: a corrupted or stale
+  // cached installer otherwise traps the workstation in a repeated failed
+  // update cycle.
+  autoUpdater.autoInstallOnAppQuit = false;
+  autoUpdater.disableWebInstaller = true;
   autoUpdater.setFeedURL({ provider: "generic", url: commissioningConfig.updateUrl });
   autoUpdater.checkForUpdatesAndNotify();
 
@@ -308,6 +315,10 @@ function setupAutoUpdater(): void {
   });
   autoUpdater.on("update-downloaded", () => {
     mainWindow?.webContents.send("update:ready");
+  });
+  autoUpdater.on("error", (error) => {
+    log.error("Automatic update failed", error);
+    mainWindow?.webContents.send("update:error", error.message);
   });
 
   // Renderer can trigger install-and-relaunch

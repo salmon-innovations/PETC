@@ -28,7 +28,7 @@ afterEach(() => {
   restore(HTMLVideoElement.prototype, "videoHeight", originalVideoHeight);
 });
 
-it("captures four progressively wider views at 1,500 ms intervals but returns one visible photo", async () => {
+it("captures four full-frame views at 1,500 ms intervals and returns one visible photo", async () => {
   const stored = new Map<string, string>();
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
     getItem: (key: string) => stored.get(key) ?? null,
@@ -75,9 +75,5 @@ it("captures four progressively wider views at 1,500 ms intervals but returns on
   expect(contexts[1].drawImage).toHaveBeenCalledTimes(4);
   expect(timer.mock.calls.filter((call) => call[1] === 1500)).toHaveLength(3);
   const cropWidths = contexts[0].drawImage.mock.calls.map((call) => call[3] as number);
-  expect(cropWidths[0]).toBe(640);
-  expect(cropWidths[0]).toBeLessThan(cropWidths[1]);
-  expect(cropWidths[1]).toBeLessThan(cropWidths[2]);
-  expect(cropWidths[2]).toBeLessThan(cropWidths[3]);
-  expect(cropWidths[3]).toBe(1280);
+  expect(cropWidths).toEqual([1280, 1280, 1280, 1280]);
 });

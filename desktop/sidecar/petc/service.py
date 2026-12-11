@@ -46,6 +46,19 @@ def _build_analyzer():
     return build_analyzer_from_settings()
 
 
+def _hardware_label(component: object, fallback: str) -> str:
+    """Return the configured adapter name for startup diagnostics.
+
+    The old startup line printed immutable commissioning defaults, which made a
+    successfully saved COM3 Cartesy analyzer look like ``mock / COM1``.
+    """
+    from .analyzer.builder import infer_analyzer_type
+
+    if component is None:
+        return fallback
+    return infer_analyzer_type(component) or component.__class__.__name__
+
+
 def run() -> None:
     from .camera.builder import build_camera_from_settings
     from .printer.builder import build_printer_from_settings
@@ -149,8 +162,8 @@ def run() -> None:
         )
     logger.info(
         "Hardware initialised (analyzer=%s port=%s, camera=%s, printer=%s, gov_mock=%s)",
-        _CONFIG["analyzer"], _CONFIG["analyzer_port"],
-        _CONFIG["camera"], _CONFIG["printer"], _CONFIG["gov_mock"],
+        _hardware_label(analyzer, _CONFIG["analyzer"]), getattr(analyzer, "_port", _CONFIG["analyzer_port"]),
+        _hardware_label(camera, _CONFIG["camera"]), _hardware_label(printer, _CONFIG["printer"]), _CONFIG["gov_mock"],
     )
 
     cloud_sync = CloudSyncPusher(

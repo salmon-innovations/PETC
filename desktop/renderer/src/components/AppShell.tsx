@@ -122,15 +122,9 @@ export default function AppShell() {
     staleTime: 5_000,
   });
 
-  const { data: analyzerSettings } = useQuery({
-    queryKey: ["analyzer-settings"],
-    queryFn: () => sidecarClient.getAnalyzerSettings(),
-    staleTime: 10_000,
-  });
-  const isMock = analyzerSettings?.type === "mock" || !analyzerSettings;
-  const isAnalyzerReady = (status?.analyzerConnected ?? false) || isMock;
+  const isAnalyzerReady = status?.analyzerConnected ?? false;
 
-  const displayName = user?.fullName || "Mock PETC Operator";
+  const displayName = user?.fullName || "Operator";
   const displayRole = user?.role || "operator";
 
   const currentRouteMeta = ROUTE_INFO[location.pathname] || {
@@ -274,7 +268,7 @@ export default function AppShell() {
                     )}
                   />
                   <span className={isAnalyzerReady ? "text-emerald-400" : "text-red-400"}>
-                    {isAnalyzerReady ? (isMock ? "Mock Ready" : "Connected") : "Offline"}
+                    {isAnalyzerReady ? "Connected" : "Offline"}
                   </span>
                 </div>
               </div>
@@ -412,7 +406,7 @@ export default function AppShell() {
                     {/* Profile Info Header */}
                     <div className="px-4 py-3 border-b border-slate-100 bg-slate-50/80">
                       <p className="text-xs font-black text-slate-900 truncate">{displayName}</p>
-                      <p className="text-[11px] font-medium text-slate-500 truncate">{user?.email ?? "operator@petc.local"}</p>
+                      <p className="text-[11px] font-medium text-slate-500 truncate">{user?.email ?? "No signed-in account"}</p>
                     </div>
 
                     {/* Menu Items */}
