@@ -33,6 +33,8 @@ For the Marilao pilot, the operator selected a 14-digit CEC format (year, five-d
 
 IRDS has a separate outbox state. A missing or invalid record requires action; an uncertain MySQL write requires manual reconciliation before any replay. Live LTMS and IRDS gates default off. Current production infrastructure values must be checked against the running ECS service before enabling them; see [infra/README.md](infra/README.md).
 
+Marilao production onboarding uses center name `MARILAO EMISSION TESTING CENTER`, LTMS username `PETC_3388_API_USER`, business ID `PE-25-0438442`, PETC code `3388`, and contact `digiflash.partners@gmail.com`. The password is kept only in `petc-prod/ltms-centers/marilao-3388`; its value must not be added to documentation. The older Stradcom registry lookup is unavailable in live mode, so a missing lookup returns a manual-entry path instead of mock data.
+
 ## Project Layout
 
 ```text
