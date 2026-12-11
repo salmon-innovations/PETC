@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld("petcBridge", {
 
   importCommissioning: (): Promise<{ imported: boolean; message: string }> =>
     ipcRenderer.invoke("commissioning:import"),
+  requestPower: (action: "restart" | "shutdown"): Promise<{ scheduled: boolean }> =>
+    ipcRenderer.invoke("system:power", action),
 
   // ── auto-updater events (renderer listens, main pushes) ──────────────────
   onUpdateAvailable: (cb: () => void) => {

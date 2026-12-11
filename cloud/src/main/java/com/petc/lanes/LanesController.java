@@ -153,7 +153,7 @@ public class LanesController {
                 """, laneId);
         String rawKey = generateKey();
         String credentialId = jdbc.queryForObject("""
-                INSERT INTO lane_credentials (lane_id, key_hash) VALUES (?::uuid, ?) RETURNING id::text
+                INSERT INTO lane_credentials (lane_id, key_hash, hardware_lock_required) VALUES (?::uuid, ?, true) RETURNING id::text
                 """, String.class, laneId, encoder.encode(rawKey));
         return new IssuedCredentialResponse(credentialId, rawKey, identity.centerSlug(), identity.laneNumber());
     }

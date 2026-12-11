@@ -1,21 +1,38 @@
-import { expect, test } from "vitest";
+import { describe, expect, it } from "vitest";
 import { laneCommissioningFile } from "./laneCommissioning";
 
-test("a UAT credential for Lane 2 downloads with the slug and expected lane", () => {
-  const file = laneCommissioningFile({
-    id: "credential-id",
-    rawKey: "example-key",
-    centerSlug: "uat-center",
-    laneNumber: 2,
-  }, "https://uat-app.petc.siiportal.com");
+const sample = {
+  id: "cred-1",
+  rawKey: "petc_secret_key",
+  centerSlug: "marilao-petc-uat",
+  laneNumber: 2,
+};
 
-  expect(file.filename).toBe("petc-uat-center-lane-2.properties");
-  expect(file.contents.split("\n")).toEqual(expect.arrayContaining([
-    "petc.profile=accreditation-demo",
-    "petc.cloud.url=https://uat-api.petc.siiportal.com",
-    "petc.cloud.key=example-key",
-    "petc.expected.center=uat-center",
-    "petc.expected.lane=2",
-    "petc.update.url=https://uat-app.petc.siiportal.com/downloads/desktop/uat",
-  ]));
+describe("laneCommissioningFile", () => {
+  it("sets petc.gov.mock=false for UAT portal origin", () => {
+    const file = laneCommissioningFile(sample, "https://uat-app.petc.siiportal.com");
+
+    expect(file.filename).toBe("petc-marilao-petc-uat-lane-2.properties");
+    expect(file.contents).toContain("petc.profile=accreditation-demo");
+    expect(file.contents).toContain("petc.cloud.url=https://uat-api.petc.siiportal.com");
+    expect(file.contents).toContain("petc.gov.mock=false");
+    expect(file.contents).toContain("petc.enforce.hardware=false");
+  });
+
+  it("sets petc.gov.mock=false and omits enforce.hardware=false for production portal origin", () => {
+    const file = laneCommissioningFile(sample, "https://petc.siiportal.com");
+
+    expect(file.contents).toContain("petc.profile=production");
+    expect(file.contents).toContain("petc.cloud.url=https://app.petc.siiportal.com");
+    expect(file.contents).toContain("petc.gov.mock=false");
+    expect(file.contents).not.toContain("petc.enforce.hardware=false");
+  });
+
+  it("keeps petc.gov.mock=true for local development origins", () => {
+    const file = laneCommissioningFile(sample, "http://localhost:3000");
+
+    expect(file.contents).toContain("petc.profile=dev");
+    expect(file.contents).toContain("petc.cloud.url=http://localhost:3000");
+    expect(file.contents).toContain("petc.gov.mock=true");
+  });
 });

@@ -27,7 +27,10 @@ _CONFIG = {
     "analyzer_baud": int(os.environ.get("PETC_ANALYZER_BAUD", "9600")),
     "camera": os.environ.get("PETC_CAMERA", "mock"),
     "printer": os.environ.get("PETC_PRINTER", "mock"),
+    "printer_port": os.environ.get("PETC_PRINTER_PORT", "COM1"),
+    "printer_baud": int(os.environ.get("PETC_PRINTER_BAUD", "9600")),
     "gov_mock": os.environ.get("PETC_GOV_MOCK", "true").lower() == "true",
+    "enforce_hardware": os.environ.get("PETC_ENFORCE_HARDWARE", "true").lower() != "false",
     # Cloud identity is loaded exclusively from petc.properties in run().
     "cloud_url": "",
     "center_id": "",
@@ -45,7 +48,7 @@ def _build_analyzer():
 
 def run() -> None:
     from .camera.builder import build_camera_from_settings
-    from .printer.mock import MockPrinter
+    from .printer.builder import build_printer_from_settings
     from .gov.mock_client import MockGovRegistryClient
     from .gov.stradcom_client import StradcomGovRegistryClient
     from .db.session import init_db
@@ -63,6 +66,15 @@ def run() -> None:
             "cloud_url": installation.cloud_url,
             "center_id": installation.expected_center,
             "cloud_key": installation.cloud_key,
+            "analyzer": installation.analyzer,
+            "analyzer_port": installation.analyzer_port,
+            "analyzer_baud": installation.analyzer_baud,
+            "camera": installation.camera,
+            "printer": installation.printer,
+            "printer_port": installation.printer_port,
+            "printer_baud": installation.printer_baud,
+            "gov_mock": installation.gov_mock,
+            "enforce_hardware": installation.enforce_hardware,
         })
         # Do not log any property values here; particularly never the lane key.
         configure_identity(installation.cloud_url, installation.cloud_key)
@@ -78,7 +90,10 @@ def run() -> None:
         os.environ["PETC_RUNTIME_PROFILE"] = _CONFIG["profile"]
 
     try:
-        runtime_config = validate_desktop_startup_config(_CONFIG)
+        # Hardware settings may be changed through the local Settings page.
+        # Their current state is checked by the readiness gate after the local
+        # database is available; startup validates only immutable identity.
+        runtime_config = validate_desktop_startup_config(_CONFIG, check_hardware=False)
     except ProductionConfigError as exc:
         logger.warning("Production readiness is incomplete; diagnostics/commissioning remain available: %s", exc)
         # Safe, descriptive field consumed by the API readiness gate. The
@@ -99,7 +114,7 @@ def run() -> None:
 
     analyzer = _build_analyzer()
     camera = build_camera_from_settings()
-    printer = MockPrinter()
+    printer = build_printer_from_settings()
 
     gov_client = (
         MockGovRegistryClient()

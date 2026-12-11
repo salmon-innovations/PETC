@@ -31,6 +31,15 @@ class PetcConfig:
     expected_center: str
     expected_lane: int
     path: Path
+    analyzer: str = "mock"
+    analyzer_port: str = "COM1"
+    analyzer_baud: int = 9600
+    camera: str = "mock"
+    printer: str = "mock"
+    printer_port: str = "COM1"
+    printer_baud: int = 9600
+    gov_mock: bool = True
+    enforce_hardware: bool = True
 
     def public(self) -> dict[str, str | bool | int]:
         """Values safe for diagnostics and the renderer (never the raw key)."""
@@ -114,6 +123,15 @@ def load_config(path: Path | None = None) -> PetcConfig:
         expected_center=values["petc.expected.center"].strip(),
         expected_lane=_lane_number(values["petc.expected.lane"]),
         path=path,
+        analyzer=values.get("petc.analyzer", "mock").strip() or "mock",
+        analyzer_port=values.get("petc.analyzer.port", "COM1").strip() or "COM1",
+        analyzer_baud=int(values.get("petc.analyzer.baud", "9600")),
+        camera=values.get("petc.camera", "mock").strip() or "mock",
+        printer=values.get("petc.printer", "mock").strip() or "mock",
+        printer_port=values.get("petc.printer.port", "COM1").strip() or "COM1",
+        printer_baud=int(values.get("petc.printer.baud", "9600")),
+        gov_mock=_boolean(values.get("petc.gov.mock"), default=True, key="petc.gov.mock"),
+        enforce_hardware=_boolean(values.get("petc.enforce.hardware"), default=True, key="petc.enforce.hardware"),
     )
 
 
@@ -125,6 +143,17 @@ def _lane_number(value: str | int) -> int:
     if lane < 1:
         raise ConfigError("petc.expected.lane must be a positive lane number")
     return lane
+
+
+def _boolean(value: str | None, *, default: bool, key: str) -> bool:
+    if value is None or not value.strip():
+        return default
+    normalized = value.strip().lower()
+    if normalized in {"true", "1", "yes"}:
+        return True
+    if normalized in {"false", "0", "no"}:
+        return False
+    raise ConfigError(f"{key} must be true or false")
 
 
 def write_config(*, cloud_url: str, cloud_key: str, expected_center: str, expected_lane: str | int, profile: str | None = None, path: Path | None = None) -> PetcConfig:

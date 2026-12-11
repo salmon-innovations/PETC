@@ -10,9 +10,14 @@ export function laneCommissioningFile(credential: LaneCredential, portalOrigin: 
   const uat = portal.hostname === "uat-app.petc.siiportal.com";
   const production = portal.hostname === "petc.siiportal.com";
   const profile = uat ? "accreditation-demo" : production ? "production" : "dev";
-  const cloudUrl = uat ? "https://uat-api.petc.siiportal.com" : production ? "https://app.petc.siiportal.com" : portal.origin;
+  const cloudUrl = uat
+    ? "https://uat-api.petc.siiportal.com"
+    : production
+      ? "https://app.petc.siiportal.com"
+      : portal.origin;
   const updateChannel = uat ? "uat" : "stable";
   const updateUrl = uat || production ? `${portal.origin}/downloads/desktop/${updateChannel}` : "";
+  const govMock = !(uat || production);
   return {
     filename: `petc-${credential.centerSlug}-lane-${credential.laneNumber}.properties`,
     contents: [
@@ -23,6 +28,7 @@ export function laneCommissioningFile(credential: LaneCredential, portalOrigin: 
       `petc.expected.center=${credential.centerSlug}`,
       `petc.expected.lane=${credential.laneNumber}`,
       `petc.update.url=${updateUrl}`,
+      `petc.gov.mock=${govMock}`,
       ...(production ? [] : ["petc.enforce.hardware=false"]),
       "",
     ].join("\n"),

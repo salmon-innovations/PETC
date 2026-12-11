@@ -163,7 +163,8 @@ class CloudClient:
         timeout: float = 15.0,
     ) -> None:
         self._base = base_url.rstrip("/")
-        self._headers = {"X-Center-Key": center_key}
+        from .hardware_lock import device_fingerprint
+        self._headers = {"X-Center-Key": center_key, "X-PETC-Device-Id": device_fingerprint()}
         self._timeout = timeout
 
     # ── photos ────────────────────────────────────────────────────────────
@@ -314,6 +315,9 @@ class CloudClient:
             r.raise_for_status()
             body = r.json()
         return _lane_quota_from_body(body)
+
+    def unlock_hardware(self, unlock_key: str) -> None:
+        self._post("/api/hardware-lock/unlock", {"deviceFingerprint": self._headers["X-PETC-Device-Id"], "unlockKey": unlock_key})
 
     # ── registry ─────────────────────────────────────────────────────────
 

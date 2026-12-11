@@ -7,6 +7,7 @@ window.petcBridge = {
   getUserDataPath: () => Promise.resolve("/tmp/petc-test"),
   openPath: () => Promise.resolve(""),
   importCommissioning: () => Promise.resolve({ imported: false, message: "Import cancelled." }),
+  requestPower: () => Promise.resolve({ scheduled: true }),
   onUpdateAvailable: () => () => {},
   onUpdateReady: () => () => {},
   installUpdate: () => {},

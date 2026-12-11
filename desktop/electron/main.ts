@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
 import * as path from "path";
 import * as fs from "fs";
 import { spawn, ChildProcess } from "child_process";
@@ -43,7 +43,7 @@ function applicationIcon(): string {
   if (isDev) {
     return path.join(__dirname, "..", "..", "..", "SoftwareIcon", "PETC.png");
   }
-  return path.join(process.resourcesPath, "PETC.png");
+  return path.join(process.resourcesPath, "PETC.ico");
 }
 
 function sidecarBinary(): string {
@@ -115,6 +115,9 @@ function commissioningEnvironment(config: CommissioningConfig): NodeJS.ProcessEn
     ...(config.analyzerBaud ? { PETC_ANALYZER_BAUD: config.analyzerBaud } : {}),
     ...(config.camera ? { PETC_CAMERA: config.camera } : {}),
     ...(config.printer ? { PETC_PRINTER: config.printer } : {}),
+    ...(config.printerPort ? { PETC_PRINTER_PORT: config.printerPort } : {}),
+    ...(config.printerBaud ? { PETC_PRINTER_BAUD: config.printerBaud } : {}),
+    ...(config.govMock ? { PETC_GOV_MOCK: config.govMock } : {}),
     ...(config.enforceHardware ? { PETC_ENFORCE_HARDWARE: config.enforceHardware } : {}),
   };
 }
@@ -169,13 +172,29 @@ function killSidecar(): void {
 // ── window ─────────────────────────────────────────────────────────────────
 let mainWindow: BrowserWindow | null = null;
 
+function isKioskMode(): boolean {
+  if (!app.isPackaged || !commissioningConfig) return false;
+  const configured = commissioningConfig.desktopKiosk?.trim().toLowerCase();
+  if (configured === "true") return true;
+  if (configured === "false") return false;
+  // Retain the safe default for older production commissioning files.
+  return commissioningConfig.profile === "production";
+}
+
 function createWindow(): void {
+  const kiosk = isKioskMode();
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
     minWidth: 1024,
     minHeight: 640,
     icon: applicationIcon(),
+    fullscreen: kiosk,
+    kiosk,
+    autoHideMenuBar: kiosk,
+    minimizable: !kiosk,
+    maximizable: !kiosk,
+    closable: !kiosk,
     title: "PETC — Emission Testing",
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -195,6 +214,26 @@ function createWindow(): void {
     mainWindow.loadFile(path.join(app.getAppPath(), "electron", "renderer", "index.html"));
   }
 
+  if (kiosk) {
+    Menu.setApplicationMenu(null);
+    mainWindow.on("close", (event) => {
+      if (!(app as any).isQuitting) {
+        event.preventDefault();
+        mainWindow?.focus();
+      }
+    });
+    // Electron cannot register Alt+Tab (Windows reserves it), but a kiosk
+    // window should immediately reclaim focus after the operator switches away.
+    mainWindow.on("blur", () => {
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isFocused() && !(app as any).isQuitting) {
+          mainWindow.focus();
+        }
+      }, 150);
+    });
+    mainWindow.on("leave-full-screen", () => mainWindow?.setFullScreen(true));
+  }
+
   mainWindow.on("closed", () => {
     mainWindow = null;
   });
@@ -208,6 +247,22 @@ ipcMain.handle("sidecar:url", () => `http://127.0.0.1:${SIDECAR_PORT}`);
 /** Renderer asks for the app data directory (for DB file path display) */
 ipcMain.handle("app:userData", () => app.getPath("userData"));
 ipcMain.handle("commissioning:token", () => commissioningToken);
+
+/** Controlled workstation power actions for an installed PETC kiosk. */
+ipcMain.handle("system:power", (_event, action: "restart" | "shutdown") => {
+  if (process.platform !== "win32" || !isKioskMode()) {
+    throw new Error("Workstation power controls are available only in the installed PETC kiosk.");
+  }
+  if (action !== "restart" && action !== "shutdown") {
+    throw new Error("Unsupported workstation power action.");
+  }
+  const args = action === "restart"
+    ? ["/r", "/t", "5", "/c", "PETC Desktop requested a restart"]
+    : ["/s", "/t", "5", "/c", "PETC Desktop requested shutdown"];
+  const shutdown = spawn("shutdown.exe", args, { detached: true, stdio: "ignore" });
+  shutdown.unref();
+  return { scheduled: true };
+});
 
 /** Renderer asks to open a file in the OS file manager */
 ipcMain.handle("shell:openPath", (_e, filePath: string) => shell.openPath(filePath));
