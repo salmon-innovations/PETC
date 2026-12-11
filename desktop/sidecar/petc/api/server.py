@@ -159,31 +159,26 @@ def _prepare_analyzer_for_fuel(fuel: FuelType) -> tuple[Analyzer, str]:
 
 
 def _canonical_submission_payload(caller_payload: dict) -> tuple[dict, str]:
-    """Attach the sidecar-commissioned center identity to a cloud payload.
-
-    The renderer is untrusted for tenant routing.  Production must have an
-    issued PETC_CENTER_ID and may not override it; development keeps the
-    previous fallback so local/mock workflows remain usable without
-    commissioning configuration.
-    """
-    configured_center_id = os.environ.get("PETC_CENTER_ID", "").strip()
+    """Attach the center from production commissioning to the cloud payload."""
     caller_center_id = str(caller_payload.get("centerId") or "").strip()
 
     if is_production():
-        if not configured_center_id:
+        from ..config import ConfigError, load_config
+
+        try:
+            center_id = load_config().expected_center
+        except ConfigError as exc:
             raise HTTPException(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
-                "PETC_CENTER_ID is required for production submission",
-            )
-        if caller_center_id and caller_center_id != configured_center_id:
+                str(exc),
+            ) from exc
+        if caller_center_id and caller_center_id != center_id:
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN,
-                "payload.centerId conflicts with the commissioned PETC_CENTER_ID",
+                "payload.centerId conflicts with the commissioned center",
             )
-        center_id = configured_center_id
     else:
-        # A supplied development value remains supported when no sidecar
-        # configuration exists, but a configured local center wins.
+        configured_center_id = os.environ.get("PETC_CENTER_ID", "").strip()
         center_id = configured_center_id or caller_center_id or "dev-center"
 
     canonical_payload = {**caller_payload, "centerId": center_id}
@@ -1556,7 +1551,7 @@ def submit_upload_v1(
             for p in test.photos
         ]
 
-    center_id = payload.get("centerId") or os.environ.get("PETC_CENTER_ID", "dev-center")
+    center_id = payload.get("centerId") or center_id
 
     request_json = json.dumps(payload, default=str)
 

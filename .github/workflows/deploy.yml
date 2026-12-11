@@ -205,6 +205,8 @@ jobs:
           python desktop/tools/create_windows_icon.py
           Push-Location desktop/sidecar
           pyinstaller ../installer/petc_sidecar.spec --distpath dist --workpath build/pyinstaller --noconfirm
+          & "./dist/petc/petc.exe" --check-camera
+          if ($LASTEXITCODE -ne 0) { throw "Packaged camera library check failed" }
           $env:PETC_PROFILE = "dev"
           $env:PETC_GOV_MOCK = "true"
           $smokeDir = Join-Path $env:RUNNER_TEMP "petc-sidecar-smoke"
@@ -291,6 +293,7 @@ jobs:
           python -m pip install pyinstaller==6.10.0
           cd desktop/sidecar
           pyinstaller ../installer/petc_sidecar.spec --distpath dist --workpath build/pyinstaller --noconfirm
+          ./dist/petc/petc --check-camera
           PETC_PROFILE=dev PETC_GOV_MOCK=true PETC_DATA_DIR="$RUNNER_TEMP/petc-sidecar-smoke" ./dist/petc/petc &
           SIDECAR_PID=$!
           trap 'kill $SIDECAR_PID 2>/dev/null || true' EXIT

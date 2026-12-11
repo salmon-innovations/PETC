@@ -536,13 +536,25 @@ def test_upload_submit_accepts_full_wizard_payload(client, fuel_type, plate_numb
             }
 
 
-def test_cloud_upload_waits_for_acceptance_and_makes_cec_available(client, monkeypatch):
+@pytest.mark.parametrize("profile", ["dev", "production"])
+def test_cloud_upload_waits_for_acceptance_and_makes_cec_available(client, monkeypatch, tmp_path, profile):
     """The normal cloud path must preserve the preview-first operator flow."""
     from petc import cloud_client as cc
     from petc.api import server
     from petc.cloud_client import PresignResult, SubmissionCreated, SubmissionStatus
+    from petc.config import write_config
+    from petc.submissions import reconciler, workstation
     from petc.submissions.evidence import irds_evidence_path
-    from petc.submissions import workstation
+
+    center_id = "CENTER-1" if profile == "production" else "dev-center"
+    monkeypatch.delenv("PETC_CENTER_ID", raising=False)
+    lane = None
+    if profile == "production":
+        lane = {
+            "center_id": center_id, "center_name": "PETC Center", "lane_id": "lane-1",
+            "lane_number": 1, "active": True, "remaining": 1,
+        }
+    monkeypatch.setattr(reconciler, "get_cached_lane_status", lambda: lane)
 
     start = client.post(
         "/test/start",
@@ -563,7 +575,6 @@ def test_cloud_upload_waits_for_acceptance_and_makes_cec_available(client, monke
     assert len(client.get(f"/tests/{test_id}/photos").json()) == 1
     lookup = client.post("/api/v1/vehicle/lookup", json={"plate": "SYNC123"}).json()
     payload = {
-        "centerId": "dev-center",
         "centerName": "PETC Center",
         "testId": test_id,
         "hddserial": "FORGED-BY-RENDERER",
@@ -602,6 +613,7 @@ def test_cloud_upload_waits_for_acceptance_and_makes_cec_available(client, monke
             return None
 
         def create_submission(self, _center_id, _test_id, _payload):
+            assert _payload["centerId"] == center_id
             assert len(_payload["photos"]) == 1
             assert _payload["hddserial"] == "PETC-SYSTEM-DISK-001"
             assert _payload["irdsEvidence"]["s3Key"].startswith("mock/")
@@ -623,6 +635,19 @@ def test_cloud_upload_waits_for_acceptance_and_makes_cec_available(client, monke
     monkeypatch.setattr(cc, "get_client", lambda: cloud)
     monkeypatch.setattr(workstation, "physical_system_drive_serial", lambda: "PETC-SYSTEM-DISK-001")
     monkeypatch.setattr(server, "_FOREGROUND_SUBMISSION_POLL_S", 0)
+
+    if profile == "production":
+        config_path = tmp_path / "petc.properties"
+        write_config(
+            cloud_url="https://cloud.test", cloud_key="issued-key", expected_center=center_id,
+            expected_lane=1, profile=profile, path=config_path,
+        )
+        monkeypatch.setenv("PETC_CONFIG_PATH", str(config_path))
+        monkeypatch.setenv("PETC_RUNTIME_PROFILE", profile)
+        wrong_center = {**payload, "centerId": "OTHER-CENTER"}
+        denied = client.post("/api/v1/upload/submit", json={"payload": wrong_center})
+        assert denied.status_code == 403
+        assert cloud.photo_types == []
 
     submitted = client.post("/api/v1/upload/submit", json={"payload": payload})
 

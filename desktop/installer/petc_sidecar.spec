@@ -40,6 +40,8 @@ a = Analysis(
         'alembic',
         'alembic.runtime.migration',
         'alembic.operations',
+        # NumPy 2.3+ imports this module from native code during initialization.
+        'numpy._core._exceptions',
     ],
     hookspath=[],
     hooksconfig={},
