@@ -10,11 +10,11 @@ export interface LtmsSetup {
   username: string;
   businessId: string;
   petcCode: string;
-  secretReference: string;
+  password: string;
 }
 
 export const emptyContact: BillingContact = { name: "", email: "", phone: "" };
-export const emptyLtmsSetup: LtmsSetup = { username: "", businessId: "", petcCode: "", secretReference: "" };
+export const emptyLtmsSetup: LtmsSetup = { username: "", businessId: "", petcCode: "", password: "" };
 
 const inputClass =
   "mt-1.5 block w-full rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-sm font-semibold text-slate-900 placeholder-slate-400 focus:bg-white focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 transition-all";
@@ -93,15 +93,16 @@ export function LtmsFields({
         />
       </label>
       <label className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
-        LTMS password secret reference
+        LTMS password
         <input
           className={inputClass}
           required
-          value={value.secretReference}
+          type="password"
+          value={value.password}
           maxLength={1024}
-          autoComplete="off"
+          autoComplete="new-password"
           placeholder="••••••••••••"
-          onChange={(e) => onChange({ ...value, secretReference: e.target.value })}
+          onChange={(e) => onChange({ ...value, password: e.target.value })}
         />
       </label>
       <label className="text-xs font-extrabold uppercase tracking-wider text-slate-600">

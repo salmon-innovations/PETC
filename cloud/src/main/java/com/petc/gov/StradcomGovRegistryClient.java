@@ -29,14 +29,14 @@ public class StradcomGovRegistryClient implements GovRegistryClient {
 
     @Override
     public Optional<VehicleInfo> findVehicle(String plateNumber) {
-        throw new UnsupportedOperationException(
-                "StradcomGovRegistryClient.findVehicle not yet implemented — awaiting sandbox credentials");
+        // The legacy registry has no live adapter. Return a miss so the
+        // desktop's explicit manual-entry path works without mock vehicle data.
+        return Optional.empty();
     }
 
     @Override
     public Optional<DriverInfo> findDriver(String licenseNumber) {
-        throw new UnsupportedOperationException(
-                "StradcomGovRegistryClient.findDriver not yet implemented — awaiting sandbox credentials");
+        return Optional.empty();
     }
 
     @Override

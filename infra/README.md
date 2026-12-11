@@ -112,10 +112,17 @@ The S3 bucket remains private; CloudFront makes these paths publicly readable.
 The installers contain no center key. On first launch, an operator imports the
 center-specific `petc.properties` downloaded from the portal.
 
-Commissioning files currently set `petc.enforce.hardware=false` so UAT and the
-initial production deployment can run against the government mock before live
-hardware/government commissioning. Change it to `true` before accredited live
-operation; production startup will then fail closed on mock adapters.
+Download the commissioning file from the assigned lane immediately after issuing
+its key. The UAT file allows mock hardware for acceptance testing. Production
+commissioning requires the configured hardware and the live-operation gates.
+
+## Center onboarding and invoice delivery
+
+Apply the environment Terraform configuration before deploying the onboarding
+release. It sets the environment-specific LTMS secret namespace and grants the
+application permission to store onboarding passwords there. The UAT worker
+simulates statement email. Live production email stays disabled until an
+SMTP provider is configured and integrated.
 
 ## LTMS deployment gates
 
@@ -127,11 +134,37 @@ The ECS task receives production-only LTMS settings from Terraform:
 - `LTMS_PRODUCTION_UPLOAD_ENABLED` is an additional disabled-by-default gate for production CEC upload/replacement calls.
 - `LTMS_COMMISSIONING_APPROVED` records the separate approval required before production egress.
 - `LTMS_ALLOWED_HOSTS`, `LTMS_PETC_BASE_URL`, and `LTMS_JWT_BASE_URL` define the exact HTTPS destinations.
+- `LTMS_CEC_OR_NUMBER_WIDTH` is fixed at 4 for the selected 14-character CEC format.
 
 Both UAT and production currently keep all enablement flags `false`. UAT uses
 mock mode and therefore cannot contact LTMS. Production selects the only LTMS
 environment that exists, but still cannot make a request until commissioning,
 egress, upload, and production-upload settings are all explicitly enabled.
+
+## IRDS configuration
+
+The environment module provides `IRDS_ENABLED` (default `false`), `IRDS_HOST`
+(empty), `IRDS_PORT` (3306), `IRDS_DATABASE` (`lto_petcdb`), and
+`IRDS_SECRET_ID` (empty). The future IRDS writer must read the named Secrets
+Manager secret as JSON with `username` and `password` fields. The ECS task role
+can read secrets only under its environment's `${environment name}/irds/`
+namespace (for example, `petc-prod/irds/`). No host or credentials are supplied
+by default. The opt-in writer inserts accepted LTMS records from a durable outbox.
+An uncertain result is held for reconciliation and is not automatically replayed.
+The current IRDS server does not support TLS; the approved connection uses plain
+MySQL over the whitelisted network path.
+
+The checked-in production environment configuration targets an older VPC and
+does not represent the current production network. Reconcile Terraform state
+and configuration with the live resources and review a plan for unintended
+network changes before applying any infrastructure changes. ECS service task
+definition changes are ignored by Terraform; the deployment workflow registers
+new revisions from the active task definition, so review and update the active
+revision separately when introducing new settings.
+The running production ECS account observed during commissioning is
+`521827759319`, and its observed NAT egress IP is `18.140.216.190`; the topology
+and bootstrap account IDs above are historical and must not be used as live
+deployment targets without a fresh AWS inventory.
 
 The current packages are unsigned. Windows displays an unknown-publisher
 warning. macOS requires the operator to approve the quarantined application,

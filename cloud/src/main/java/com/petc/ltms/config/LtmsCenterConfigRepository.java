@@ -61,11 +61,12 @@ public class LtmsCenterConfigRepository {
         List<String> rows = jdbc.query("""
                 SELECT COALESCE(
                     (SELECT center_id FROM center_licenses
-                      WHERE tenant_id = ?::uuid AND active = true
+                      WHERE tenant_id = t.id AND active = true
                       ORDER BY created_at DESC LIMIT 1),
-                    (SELECT slug FROM tenants WHERE id = ?::uuid)
+                    t.slug
                 ) AS center_id
-                """, (rs, rowNum) -> rs.getString("center_id"), tenantId, tenantId);
+                FROM tenants t WHERE t.id = ?::uuid FOR UPDATE OF t
+                """, (rs, rowNum) -> rs.getString("center_id"), tenantId);
         return rows.stream().filter(value -> value != null && !value.isBlank()).findFirst();
     }
 

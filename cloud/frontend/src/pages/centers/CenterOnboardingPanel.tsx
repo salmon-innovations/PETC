@@ -74,14 +74,7 @@ export default function CenterOnboardingPanel({ tenantId }: { tenantId: string }
     gcTime: 0,
     mutationFn: async () => {
       try {
-        return (await api.put<LtmsStatus>(ltmsPath, {
-          ltmsUsername: ltmsDraft.username,
-          ltmsBusinessId: ltmsDraft.businessId,
-          petcCode: ltmsDraft.petcCode,
-          passwordSecretReference: ltmsDraft.secretReference,
-          environment: "PRODUCTION",
-          enabled: false,
-        })).data;
+        return (await api.post<LtmsStatus>(`${ltmsPath}/onboarding`, ltmsDraft)).data;
       } catch (e) {
         throw new Error(requestMessage(e, "Unable to set up LTMS."));
       }
@@ -226,7 +219,7 @@ export default function CenterOnboardingPanel({ tenantId }: { tenantId: string }
               }}
             >
               <p className="text-xs font-medium text-slate-500">
-                Store the LTMS password in the approved secret store first, then enter its reference here. Uploads stay disabled until separately approved.
+                The password is stored in the approved secret store. Uploads stay disabled until separately approved.
               </p>
               <LtmsFields value={ltmsDraft} onChange={setLtmsDraft} />
               <div className="flex flex-wrap items-center gap-3">

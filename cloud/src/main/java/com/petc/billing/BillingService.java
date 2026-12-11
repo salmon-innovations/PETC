@@ -299,6 +299,12 @@ public class BillingService {
                        updated_at = now()
                  WHERE id = ?::uuid
                 """, subtotal, subtotal, invoiceId);
+        jdbc.update("""
+                INSERT INTO billing_invoice_delivery (invoice_id, recipient_email, status)
+                SELECT ?::uuid, billing_email,
+                       CASE WHEN billing_email IS NULL THEN 'MISSING_EMAIL' ELSE 'QUEUED' END
+                  FROM tenants WHERE id = ?::uuid
+                """, invoiceId, target.tenantId());
         audit.recordSystem(target.tenantId(), "POSTPAID_INVOICE_FINALIZED", "invoice", invoiceId,
                 Map.of("invoiceNumber", invoiceNumber, "usageCount", usageIds.size(),
                        "subtotalCentavos", subtotal));

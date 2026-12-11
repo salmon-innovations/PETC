@@ -2,6 +2,7 @@ import json
 
 import pytest
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from fastapi.testclient import TestClient
 
 from petc.analyzer.mock import MockAnalyzer
@@ -20,6 +21,8 @@ from petc.db import models  # noqa: F401
 from petc.db.session import Base, engine
 from petc.gov.mock_client import MockGovRegistryClient
 from petc.printer.mock import MockPrinter
+
+MANILA = ZoneInfo("Asia/Manila")
 
 
 class DummyCloudSync:
@@ -166,7 +169,7 @@ def test_conflict_cache_expires_prior_day_old_lane_without_poll(client, monkeypa
     monkeypatch.setattr(reconciler, "_lane_cache", {"lane_id": "old-lane", "center_id": "old-center", "active": True})
     reconciler._store_lane_status(
         LaneProfile(tenant_id="new-center", center_id="new-center", center_name="New", lane_id="new-lane", lane_number=1),
-        LaneQuota(used=0, reserved=0, limit=80, remaining=80, business_date=datetime.now().date().isoformat(), resets_at=None),
+        LaneQuota(used=0, reserved=0, limit=80, remaining=80, business_date=datetime.now(MANILA).date().isoformat(), resets_at=None),
     )
     class NoPoll:
         def get_submission(self, _id): raise AssertionError("expired conflict work must not be polled")
@@ -348,7 +351,7 @@ def test_start_is_blocked_when_current_lane_has_no_remaining_capacity(client, mo
     monkeypatch.setattr(reconciler, "get_cached_lane_status", lambda: {
         "tenant_id": "center-1", "lane_id": "lane-1", "lane_number": 1,
         "active": True, "used": 78, "reserved": 2, "limit": 80,
-        "remaining": 0, "business_date": datetime.now().date().isoformat(),
+        "remaining": 0, "business_date": datetime.now(MANILA).date().isoformat(),
         "resets_at": "2026-08-04T00:00:00+08:00",
     })
     response = client.post("/test/start", json={
@@ -368,7 +371,7 @@ def test_start_snapshots_authenticated_lane_on_local_test(client, monkeypatch):
     monkeypatch.setattr(reconciler, "get_cached_lane_status", lambda: {
         "tenant_id": "tenant-1", "center_id": "center-1", "lane_id": "lane-2", "lane_number": 2,
         "active": True, "used": 12, "reserved": 1, "limit": 80,
-        "remaining": 67, "business_date": datetime.now().date().isoformat(),
+        "remaining": 67, "business_date": datetime.now(MANILA).date().isoformat(),
     })
     response = client.post("/test/start", json={
         "operator_id": "op1", "plate_number": "LANE123", "fuel_type": "GAS",

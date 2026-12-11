@@ -53,6 +53,7 @@ petc:
   # LTMS is independently guarded from the legacy registry adapter.  Defaults
   # deliberately permit no LTMS egress in any local/test deployment.
   ltms:
+    onboarding-secret-prefix: ${LTMS_ONBOARDING_SECRET_PREFIX:}
     mode: ${LTMS_MODE:mock}
     outbound-enabled: ${LTMS_OUTBOUND_ENABLED:false}
     # Separate mutation gate: false permits no CEC upload or replacement even
@@ -70,8 +71,8 @@ petc:
     read-timeout: ${LTMS_READ_TIMEOUT:15s}
     total-timeout: ${LTMS_TOTAL_TIMEOUT:20s}
     # CEC = Philippine year + five-digit PETC code + 0 + per-center OR sequence.
-    # Keep the sequence width configurable until LTMS confirms its conflicting examples.
-    cec-or-number-width: ${LTMS_CEC_OR_NUMBER_WIDTH:6}
+    # Operator-selected 14-character CEC: year (4) + PETC (5) + separator (1) + OR (4).
+    cec-or-number-width: ${LTMS_CEC_OR_NUMBER_WIDTH:4}
   ingest:
     dev-key-enabled: ${DEV_CENTER_KEY_ENABLED:true}
     dev-key: ${DEV_CENTER_KEY:dev-insecure-key}
@@ -81,6 +82,7 @@ petc:
     max-attempts: ${SUBMISSION_MAX_ATTEMPTS:5}
   billing:
     finalizer-delay-ms: ${BILLING_FINALIZER_DELAY_MS:60000}
+    invoice-email-mode: ${BILLING_INVOICE_EMAIL_MODE:disabled}
   paymongo:
     enabled: ${PAYMONGO_ENABLED:false}
     base-url: ${PAYMONGO_BASE_URL:https://api.paymongo.com}

@@ -48,7 +48,7 @@ export default function CommissioningPage() {
       <section className="w-full max-w-2xl rounded-xl bg-white shadow p-7 space-y-5">
         <div>
           <h1 className="text-xl font-bold text-gray-900">PETC commissioning</h1>
-          <p className="mt-1 text-sm text-gray-600">Connect this workstation to its issued cloud lane. Testing stays blocked until the identity, wallet, and daily quota are checked.</p>
+          <p className="mt-1 text-sm text-gray-600">Connect this workstation to its issued cloud lane. Testing requires a valid identity, current billing status, and available quota.</p>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Cloud URL"><input value={form.cloudUrl} onChange={(e) => change("cloudUrl", e.target.value)} placeholder="https://cloud.example.gov" autoComplete="url" /></Field>
@@ -66,7 +66,11 @@ export default function CommissioningPage() {
             <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-gray-700">
               <dt>Center</dt><dd>{resolved.centerName ?? resolved.centerId} ({resolved.centerId})</dd>
               <dt>Lane</dt><dd>{resolved.laneId} / #{resolved.laneNumber}</dd>
-              <dt>Wallet</dt><dd>₱{(resolved.walletBalanceCentavos / 100).toFixed(2)}</dd>
+              {resolved.billingMode === "POSTPAID" ? (
+                <><dt>Postpaid estimate</dt><dd>{pesos(resolved.billingCurrentEstimateCentavos)}</dd></>
+              ) : (
+                <><dt>Prepaid wallet</dt><dd>{pesos(resolved.walletBalanceCentavos)}</dd></>
+              )}
               <dt>Quota</dt><dd>{resolved.quotaUsed} accepted, {resolved.quotaReserved} reserved, {resolved.quotaRemaining} remaining</dd>
             </dl>
             <p className="mt-3 text-xs">{resolved.reason}</p>
@@ -88,4 +92,8 @@ export default function CommissioningPage() {
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return <label className="block text-sm font-medium text-gray-700 space-y-1"><span>{label}</span>{children}</label>;
+}
+
+function pesos(centavos: number | null | undefined) {
+  return centavos == null ? "Unavailable" : `₱${(centavos / 100).toFixed(2)}`;
 }

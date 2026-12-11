@@ -46,7 +46,7 @@ public class LtmsSubmissionGateway {
             String canonicalPayloadJson
     ) {
         var config = configs.findEnabledFor(tenantId, centerId)
-                .orElseThrow(() -> new IllegalStateException("Center LTMS credentials are not enabled or the account is blocked"));
+                .orElseThrow(LtmsCenterNotEnabledException::new);
         if (config.environment() != LtmsCenterConfigRepository.LtmsEnvironment.PRODUCTION) {
             throw new IllegalStateException("Only a production LTMS center configuration may upload CEC records");
         }

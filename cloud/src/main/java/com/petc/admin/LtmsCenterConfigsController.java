@@ -3,6 +3,7 @@ package com.petc.admin;
 import com.petc.auth.JwtAuthFilter;
 import com.petc.ltms.config.LtmsCenterConfigRepository;
 import com.petc.ltms.config.LtmsCenterConfigService;
+import com.petc.ltms.config.LtmsOnboardingService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -26,9 +27,11 @@ import java.time.OffsetDateTime;
 public class LtmsCenterConfigsController {
 
     private final LtmsCenterConfigService service;
+    private final LtmsOnboardingService onboarding;
 
-    public LtmsCenterConfigsController(LtmsCenterConfigService service) {
+    public LtmsCenterConfigsController(LtmsCenterConfigService service, LtmsOnboardingService onboarding) {
         this.service = service;
+        this.onboarding = onboarding;
     }
 
     @GetMapping("/{tenantId}")
@@ -48,6 +51,13 @@ public class LtmsCenterConfigsController {
                 request.ltmsUsername(), request.ltmsBusinessId(), request.petcCode(),
                 request.passwordSecretReference(), request.environment(), request.enabled()), actor(principal));
         return response(result);
+    }
+
+    @PostMapping("/{tenantId}/onboarding")
+    public LtmsCenterConfigResponse onboard(@PathVariable java.util.UUID tenantId,
+                                            @Valid @RequestBody LtmsOnboardingService.Setup setup,
+                                            @AuthenticationPrincipal JwtAuthFilter.PetcUserPrincipal principal) {
+        return response(onboarding.configure(tenantId.toString(), setup, principal));
     }
 
     @PostMapping("/{tenantId}/disable")

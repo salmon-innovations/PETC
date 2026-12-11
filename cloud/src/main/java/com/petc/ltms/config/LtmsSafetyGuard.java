@@ -55,6 +55,11 @@ public class LtmsSafetyGuard implements InitializingBean {
                 && properties.getMode() == LtmsMode.PRODUCTION;
     }
 
+    /** Production selection must never fall back to the legacy/mock submitter. */
+    public boolean productionModeSelected() {
+        return properties.getMode() == LtmsMode.PRODUCTION;
+    }
+
     /**
      * Mutating CEC calls need their own explicit gate in addition to egress.
      * Production adds a deployment-only gate so enabling a live client or the

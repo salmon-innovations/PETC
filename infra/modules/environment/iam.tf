@@ -87,6 +87,23 @@ resource "aws_iam_role_policy" "ecs_task_ltms_center_secrets" {
         "secretsmanager:GetSecretValue",
       ]
       Resource = "arn:aws:secretsmanager:${var.aws_region}:${data.aws_caller_identity.current.account_id}:secret:${local.name}/ltms-centers/*"
+      }, {
+      Effect   = "Allow"
+      Action   = ["secretsmanager:CreateSecret", "secretsmanager:PutSecretValue"]
+      Resource = "arn:aws:secretsmanager:${var.aws_region}:${data.aws_caller_identity.current.account_id}:secret:${local.name}/ltms-centers/onboarding/*"
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "ecs_task_irds_secret" {
+  name = "read-irds-secret"
+  role = aws_iam_role.ecs_task.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue"]
+      Resource = "arn:aws:secretsmanager:${var.aws_region}:${data.aws_caller_identity.current.account_id}:secret:${local.name}/irds/*"
     }]
   })
 }
