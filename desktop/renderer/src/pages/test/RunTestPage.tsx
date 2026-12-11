@@ -42,6 +42,7 @@ import { CameraStream, type CameraStreamHandle } from "../../components/CameraSt
 import { DieselLivePanel } from "../../components/DieselLivePanel";
 import { GasLivePanel } from "../../components/GasLivePanel";
 import { INSPECTION_PURPOSE_LABELS } from "../../types";
+import { VEHICLE_REGISTRY_LOOKUP_ENABLED } from "../../featureFlags";
 
 const schema = z.object({
   plateNumber: z.string().min(3, "Enter plate number"),
@@ -180,7 +181,7 @@ export default function RunTestPage() {
   const { data: vehicleLookup } = useQuery({
     queryKey: ["vehicle", plate],
     queryFn: () => sidecarClient.lookupVehicle(plate),
-    enabled: plate?.length >= 6,
+    enabled: VEHICLE_REGISTRY_LOOKUP_ENABLED && plate?.length >= 6,
     staleTime: 120_000,
   });
   const vehicle = vehicleLookup?.vehicle;
@@ -572,20 +573,21 @@ export default function RunTestPage() {
             <span className="text-base font-black text-slate-900">Peripherals & Status</span>
           </div>
 
-          <div className="grid grid-cols-3 gap-3 text-center">
-            {/* Vehicle */}
-            <div className="flex flex-col items-center">
-              <div className="relative w-12 h-12 rounded-2xl bg-white border border-emerald-300/80 flex items-center justify-center text-slate-700 shadow-xs mb-1.5">
-                <Car size={22} weight="bold" />
-                <span
-                  className={
-                    "absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full border-2 border-white " +
-                    (vehicleLookup?.found ? "bg-emerald-500 shadow-glow-emerald" : "bg-emerald-400")
-                  }
-                />
+          <div className={clsx("grid gap-3 text-center", VEHICLE_REGISTRY_LOOKUP_ENABLED ? "grid-cols-3" : "grid-cols-2")}>
+            {VEHICLE_REGISTRY_LOOKUP_ENABLED && (
+              <div className="flex flex-col items-center">
+                <div className="relative w-12 h-12 rounded-2xl bg-white border border-emerald-300/80 flex items-center justify-center text-slate-700 shadow-xs mb-1.5">
+                  <Car size={22} weight="bold" />
+                  <span
+                    className={
+                      "absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full border-2 border-white " +
+                      (vehicleLookup?.found ? "bg-emerald-500 shadow-glow-emerald" : "bg-emerald-400")
+                    }
+                  />
+                </div>
+                <span className="text-xs font-bold text-slate-700">Vehicle</span>
               </div>
-              <span className="text-xs font-bold text-slate-700">Vehicle</span>
-            </div>
+            )}
 
             {/* Analyzer */}
             <div className="flex flex-col items-center">
@@ -622,7 +624,7 @@ export default function RunTestPage() {
 
       {/* Vehicle Info Pill (if found via lookup) */}
       <AnimatePresence>
-        {vehicle && (
+        {VEHICLE_REGISTRY_LOOKUP_ENABLED && vehicle && (
           <motion.div
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}

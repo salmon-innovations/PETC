@@ -24,6 +24,7 @@ import { TestListFilters } from "../../components/TestListFilters";
 import { useSearchParams } from "react-router-dom";
 import { EMPTY_TEST_FILTERS, filterEmissionTests, type TestListFilterState } from "../../utils/testFilters";
 import { triggerAlert } from "../../store/alertStore";
+import { VEHICLE_REGISTRY_LOOKUP_ENABLED } from "../../featureFlags";
 
 type WizardStep = 1 | 2 | 3 | 4 | 5 | 6;
 type PhotoType = TestPhoto["photoType"];
@@ -250,7 +251,8 @@ export default function LtmsUploadPage() {
 }
 
 function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: () => void; onCancel: () => void }) {
-  const requiresManualEntry = test.inspectionPurpose === "FOR_INIT_REG";
+  const isInitialRegistration = test.inspectionPurpose === "FOR_INIT_REG";
+  const lookupEnabled = VEHICLE_REGISTRY_LOOKUP_ENABLED && !isInitialRegistration;
   const [step, setStep] = useState<WizardStep>(1);
   const [vehicle, setVehicle] = useState<VehicleForm>({ ...EMPTY_VEHICLE, plateNo: test.plateNumber, fuelType: test.fuelType });
   const [owner, setOwner] = useState<OwnerForm>(EMPTY_OWNER);
@@ -285,12 +287,8 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
   });
 
   useEffect(() => {
-    if (requiresManualEntry) {
-      setLookup({ found: false, source: "LTMS", vehicle: null, owner: null });
-      return;
-    }
-    lookupMutation.mutate(test.plateNumber);
-  }, [requiresManualEntry, test.plateNumber]);
+    if (lookupEnabled) lookupMutation.mutate(test.plateNumber);
+  }, [lookupEnabled, test.plateNumber]);
 
   const verdict = useMemo(
     () => evaluateEmission(vehicle.fuelType, detail?.readings ?? {}, engineFlags),
@@ -352,14 +350,14 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
               </span>
             </div>
             <p className="text-xs text-slate-500 font-medium mt-0.5">
-              {INSPECTION_PURPOSE_LABELS[test.inspectionPurpose]} · {requiresManualEntry
-                ? "New registration: manual encoding required."
-                : lookupStatusText(lookup, lookupMutation.isPending)}
+              {INSPECTION_PURPOSE_LABELS[test.inspectionPurpose]} · {lookupEnabled
+                ? lookupStatusText(lookup, lookupMutation.isPending)
+                : "Enter vehicle and owner details manually."}
             </p>
           </div>
         </div>
 
-        {requiresManualEntry ? (
+        {!lookupEnabled ? (
           <span className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-2 text-xs font-bold text-amber-800">
             Manual Encoding Mode
           </span>
@@ -414,7 +412,8 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
             <VehicleStep
               vehicle={vehicle}
               lookup={lookup}
-              requiresManualEntry={requiresManualEntry}
+              isInitialRegistration={isInitialRegistration}
+              lookupEnabled={lookupEnabled}
               onChange={setVehicle}
               onNext={goNext}
             />
@@ -465,21 +464,22 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
   );
 }
 
-function VehicleStep({ vehicle, lookup, requiresManualEntry, onChange, onNext }: {
+function VehicleStep({ vehicle, lookup, isInitialRegistration, lookupEnabled, onChange, onNext }: {
   vehicle: VehicleForm;
   lookup: VehicleLookupResponse | null;
-  requiresManualEntry: boolean;
+  isInitialRegistration: boolean;
+  lookupEnabled: boolean;
   onChange: (vehicle: VehicleForm) => void;
   onNext: () => void;
 }) {
   const set = <K extends keyof VehicleForm>(key: K, value: VehicleForm[K]) => onChange({ ...vehicle, [key]: value });
   const valid = vehicle.mvNo && vehicle.make && vehicle.series && vehicle.engineNo && vehicle.chassisNo
-    && (requiresManualEntry || vehicle.plateNo);
+    && (isInitialRegistration || vehicle.plateNo);
 
   return (
     <section className="bg-white rounded-3xl border border-slate-200/90 shadow-sm p-7 space-y-6">
-      <StepHeading title={requiresManualEntry ? "Step 1 - Manual Vehicle Encoding" : "Step 1 - Plate Verification & Vehicle Specs"} />
-      {requiresManualEntry && (
+      <StepHeading title={lookupEnabled ? "Step 1 - Plate Verification & Vehicle Specs" : "Step 1 - Manual Vehicle Encoding"} />
+      {isInitialRegistration && (
         <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-900 font-medium leading-relaxed">
           <WarningCircle size={20} weight="fill" className="text-amber-600 flex-shrink-0 mt-0.5" />
           <span>Initial registration is treated as not yet available in LTMS or Stradcom. Encode the vehicle details manually. The fuel type remains as tested.</span>

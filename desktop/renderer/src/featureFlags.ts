@@ -1,0 +1,2 @@
+export const VEHICLE_REGISTRY_LOOKUP_ENABLED =
+  import.meta.env.VITE_VEHICLE_REGISTRY_LOOKUP_ENABLED === "true";
