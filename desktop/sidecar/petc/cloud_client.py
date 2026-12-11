@@ -153,6 +153,15 @@ class LaneQuota:
     resets_at: Optional[str]
 
 
+@dataclass
+class DesktopUser:
+    """Authenticated human account returned by the commissioned cloud lane."""
+    id: str
+    email: str
+    full_name: str
+    role: str
+
+
 class CloudClient:
     """Thin HTTP client for the Digiflash cloud API."""
 
@@ -166,6 +175,21 @@ class CloudClient:
         from .hardware_lock import device_fingerprint
         self._headers = {"X-Center-Key": center_key, "X-PETC-Device-Id": device_fingerprint()}
         self._timeout = timeout
+
+    def authenticate_desktop_user(self, email: str, password: str) -> DesktopUser:
+        """Validate an operator account against the commissioned center and lane."""
+        with httpx.Client(timeout=self._timeout) as client:
+            response = client.post(
+                f"{self._base}/api/desktop-auth/login",
+                headers=self._headers,
+                json={"email": email, "password": password},
+            )
+            response.raise_for_status()
+            body = response.json()
+        return DesktopUser(
+            id=str(body["id"]), email=str(body["email"]),
+            full_name=str(body["fullName"]), role=str(body["role"]),
+        )
 
     # ── photos ────────────────────────────────────────────────────────────
 

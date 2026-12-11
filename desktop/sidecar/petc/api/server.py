@@ -502,8 +502,33 @@ def save_commissioning(req: CommissioningRequest, _: None = Depends(_require_com
 @app.post("/auth/login", response_model=LoginResponse)
 def login(req: LoginRequest) -> LoginResponse:
     import uuid
+    from ..config import ConfigError, load_config
+    from ..cloud_client import CloudClient
     from ..db.session import SessionLocal
     from ..db.models import User
+
+    # Production client accounts are issued and managed in PETC Operator
+    # Portal. The local SQLite user table is a development/demo fallback only.
+    try:
+        config = load_config()
+    except ConfigError:
+        config = None
+    if config is not None and config.profile == "production":
+        try:
+            cloud_user = CloudClient(config.cloud_url, config.cloud_key).authenticate_desktop_user(req.email, req.password)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code in (401, 403):
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid credentials") from exc
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Cloud account verification failed") from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Cloud account verification failed") from exc
+        token = str(uuid.uuid4())
+        _local_sessions[token] = cloud_user.role
+        _local_session_users[token] = cloud_user.id
+        return LoginResponse(token=token, user={
+            "id": cloud_user.id, "email": cloud_user.email,
+            "fullName": cloud_user.full_name, "role": cloud_user.role,
+        })
 
     with SessionLocal() as session:
         user = session.query(User).filter(User.email == req.email, User.active == True).first()
