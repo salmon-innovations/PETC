@@ -99,7 +99,7 @@ class MockGovRegistryClient(GovRegistryClient):
 
     def submit_emission_result(self, payload: EmissionPayload) -> SubmissionResult:
         if payload.plate_number.upper().startswith("FAIL"):
-            return SubmissionResult(state="REJECTED", rejection_reason="Mock rejection")
+            return SubmissionResult(state="REJECTED", rejection_reason="Simulation rejection")
         return SubmissionResult(
             state="ACCEPTED",
             certificate_no=f"CERT-{uuid.uuid4().hex[:8].upper()}",

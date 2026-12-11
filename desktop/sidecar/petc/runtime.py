@@ -82,7 +82,7 @@ def validate_desktop_startup_config(config: dict, *, check_hardware: bool = True
     errors: list[str] = []
     if check_hardware and runtime.enforce_hardware:
         if runtime.gov_mock:
-            errors.append("PETC_GOV_MOCK must be false")
+            errors.append("Government simulation must be disabled for production")
         if runtime.analyzer == "mock":
             errors.append("PETC_ANALYZER must use a real analyzer adapter")
         if runtime.camera == "mock":

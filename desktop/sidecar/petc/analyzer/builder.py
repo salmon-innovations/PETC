@@ -87,7 +87,7 @@ def resolve_analyzer_type(saved_type_or_brand: str, fuel_type: FuelType | str) -
 
 def concrete_label(kind: str) -> str:
     labels = {
-        "mock": "Mock Analyzer",
+        "mock": "Simulation Analyzer",
         "serial_gas": "Generic Gas Analyzer - ASCII",
         "serial_diesel": "Generic Diesel Analyzer - Binary",
         "fty_opacimeter": "FTY-100 Diesel Opacimeter",

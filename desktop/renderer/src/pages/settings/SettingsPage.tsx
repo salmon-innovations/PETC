@@ -27,15 +27,15 @@ import { triggerAlert } from "../../store/alertStore";
 interface AnalyzerOption {
   value: AnalyzerType;
   label: string;
-  category: "Mock" | "Brand";
+  category: "Simulation" | "Brand";
   description: string;
 }
 
 const ANALYZER_TYPES: AnalyzerOption[] = [
   {
     value: "mock",
-    label: "Mock Analyzer",
-    category: "Mock",
+    label: "Simulation Analyzer",
+    category: "Simulation",
     description: "Simulation mode with live demo readings and no hardware required.",
   },
   {
@@ -400,7 +400,7 @@ function AnalyzerHardwareSection() {
         ) : (
           <div className="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3.5 text-sm font-medium text-amber-900">
             <Info size={20} weight="fill" className="flex-shrink-0 text-amber-600" />
-            <span>Mock mode uses automated synthetic data for demonstrations. No serial port or hardware connection is needed.</span>
+            <span>Simulation mode uses synthetic data for demonstrations. No serial port or hardware connection is needed.</span>
           </div>
         )}
 
@@ -445,7 +445,7 @@ function CameraHardwareSection() {
   return (
     <Panel icon={<Camera size={24} weight="fill" />} title="Camera Verification" subtitle="Camera access is used for automated license plate and vehicle photo capture.">
       <div className="space-y-3">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Field label="Adapter"><select value={type} onChange={(event) => setType(event.target.value as "mock" | "opencv")} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-semibold"><option value="opencv">Windows camera (OpenCV)</option><option value="mock">Mock camera (demo only)</option></select></Field><Field label="Windows camera index"><input type="number" min="0" value={device} disabled={type === "mock"} onChange={(event) => setDevice(Math.max(0, Number(event.target.value) || 0))} placeholder="0" className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-semibold disabled:bg-slate-100" /></Field></div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3"><Field label="Adapter"><select value={type} onChange={(event) => setType(event.target.value as "mock" | "opencv")} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-semibold"><option value="opencv">Windows camera (OpenCV)</option><option value="mock">Simulation camera (demo only)</option></select></Field><Field label="Windows camera index"><input type="number" min="0" value={device} disabled={type === "mock"} onChange={(event) => setDevice(Math.max(0, Number(event.target.value) || 0))} placeholder="0" className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-semibold disabled:bg-slate-100" /></Field></div>
         {type === "opencv" && <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3"><div className="flex flex-wrap items-center gap-3"><button type="button" onClick={() => scan.mutate()} disabled={scan.isPending} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-700 disabled:opacity-50"><ArrowsClockwise size={16} weight="bold" className={scan.isPending ? "animate-spin" : ""} />{scan.isPending ? "Scanning cameras..." : "Scan Camera"}</button><p className="text-xs text-slate-600">Scan reads Windows Device Manager and tests OpenCV camera indices. Cameras use an index, not a COM port.</p></div>{scan.data?.cameras.length ? <Field label="Detected usable camera"><select value={device} onChange={(event) => setDevice(Number(event.target.value))} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold">{scan.data.cameras.map((camera) => <option key={camera.index} value={camera.index}>{camera.label} ({camera.resolution})</option>)}</select></Field> : null}{scan.data?.device_manager.length ? <div><p className="mb-1 text-xs font-bold text-slate-700">Windows Device Manager cameras</p><ul className="space-y-1 text-xs text-slate-600">{scan.data.device_manager.map((camera) => <li key={camera.instance_id || camera.name} className="rounded bg-white px-2 py-1"><span className="font-semibold text-slate-800">{camera.name}</span> — {camera.status}</li>)}</ul></div> : null}</div>}
         <button type="button" onClick={() => save.mutate()} disabled={save.isPending} className="rounded-xl bg-blue-600 px-4 py-2.5 font-bold text-white hover:bg-blue-700 disabled:opacity-50">{save.isPending ? "Testing camera..." : "Save & Test Camera"}</button>
       </div>
@@ -475,7 +475,7 @@ function PrinterHardwareSection() {
   if (!form) return <Panel icon={<Printer size={24} weight="fill" />} title="Thermal Printer" subtitle="Loading printer configuration..."><div className="h-12 rounded-xl bg-slate-100 animate-pulse" /></Panel>;
   return <Panel icon={<Printer size={24} weight="fill" />} title="Thermal Printer" subtitle="Type the actual serial COM port, or scan Windows Device Manager and choose a detected port.">
     <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
-      <Field label="Adapter"><select value={form.type} onChange={(event) => setForm({ ...form, type: event.target.value as PrinterSettings["type"] })} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-semibold"><option value="serial_escpos">Serial ESC/POS thermal printer</option><option value="mock">Mock printer (demo only)</option></select></Field>
+      <Field label="Adapter"><select value={form.type} onChange={(event) => setForm({ ...form, type: event.target.value as PrinterSettings["type"] })} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-semibold"><option value="serial_escpos">Serial ESC/POS thermal printer</option><option value="mock">Simulation printer (demo only)</option></select></Field>
       <Field label="COM Port"><input value={form.port} disabled={form.type === "mock"} onChange={(event) => setForm({ ...form, port: event.target.value.toUpperCase().replace(/\s/g, "") })} placeholder="COM4" spellCheck={false} className="w-full rounded-xl border border-slate-300 px-3 py-2.5 font-mono font-semibold uppercase disabled:bg-slate-100" /></Field>
       <Field label="Baud Rate"><input type="number" min="1" value={form.baud} disabled={form.type === "mock"} onChange={(event) => setForm({ ...form, baud: Number(event.target.value) })} className="w-full rounded-xl border border-slate-300 px-3 py-2.5 font-semibold disabled:bg-slate-100" /></Field>
     </div>
@@ -524,7 +524,7 @@ function DiagnosticsCard({
         <DiagnosticRow label="Sidecar Agent" value={status?.agentVersion ?? "0.1.0"} icon={<HardDrives size={18} />} />
         <DiagnosticRow
           label="Emission Analyzer"
-          value={isMock ? "Ready (Mock)" : status?.analyzerConnected ? "Connected" : "Offline"}
+          value={isMock ? "Ready (Simulation)" : status?.analyzerConnected ? "Connected" : "Offline"}
           icon={<Gauge size={18} />}
           ok={isAnalyzerReady}
         />

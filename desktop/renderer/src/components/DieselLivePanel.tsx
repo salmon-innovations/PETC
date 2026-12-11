@@ -94,7 +94,7 @@ export function DieselLivePanel({
           </span>
           <span className="hidden sm:flex items-center gap-1.5 text-xs text-slate-400 font-medium">
             <Info size={16} className="text-slate-500" />
-            {demo ? "Mock analyzer selected." : "Live serial analyzer readings."}
+            {demo ? "Simulation analyzer selected." : "Live serial analyzer readings."}
           </span>
         </div>
       </header>

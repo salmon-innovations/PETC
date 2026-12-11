@@ -18,7 +18,7 @@ def test_production_profile_rejects_mock_and_placeholder_settings(monkeypatch):
             }
         )
     message = str(exc.value)
-    assert "PETC_GOV_MOCK" in message
+    assert "Government simulation must be disabled" in message
     assert "PETC_ANALYZER" in message
     assert "PETC_CLOUD_KEY" in message
 

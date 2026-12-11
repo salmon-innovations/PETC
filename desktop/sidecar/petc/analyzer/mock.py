@@ -38,7 +38,7 @@ class MockAnalyzer(Analyzer):
 
     def connect(self) -> None:
         if self._simulate_failure:
-            raise AnalyzerConnectionError("MockAnalyzer: simulated connection failure")
+            raise AnalyzerConnectionError("Simulation analyzer connection failure")
         self._connected = True
 
     def disconnect(self) -> None:
@@ -65,7 +65,7 @@ class MockAnalyzer(Analyzer):
 
     def capture_progress(self, token: str) -> dict:
         if token not in self._sequence_started or token not in self._sessions:
-            raise AnalyzerTimeoutError("Unknown mock capture session")
+            raise AnalyzerTimeoutError("Unknown simulation capture session")
         elapsed = max(0, time.monotonic() - self._sequence_started[token])
         active = max(0, elapsed - 7)
         completed = min(6, int(active // 11))
@@ -128,11 +128,11 @@ class MockAnalyzer(Analyzer):
 
     @property
     def firmware_version(self) -> str:
-        return "MOCK-1.0.0"
+        return "SIM-1.0.0"
 
     def _assert_connected(self) -> None:
         if not self._connected:
-            raise AnalyzerConnectionError("MockAnalyzer is not connected")
+            raise AnalyzerConnectionError("Simulation analyzer is not connected")
 
     def _build_result(
         self,
@@ -151,7 +151,7 @@ class MockAnalyzer(Analyzer):
             fuel_type=fuel,
             reading=reading,
             raw_bytes=b"MOCK:OK",
-            serial_no="MOCK-0001",
+            serial_no="SIM-0001",
             pass_fail=True,
             capture_sequence=capture_sequence,
         )
@@ -174,6 +174,6 @@ class MockAnalyzer(Analyzer):
             fuel_type=FuelType.GAS,
             reading=reading,
             raw_bytes=b"MOCK:LIVE",
-            serial_no="MOCK-0001",
+            serial_no="SIM-0001",
             pass_fail=True,
         )
