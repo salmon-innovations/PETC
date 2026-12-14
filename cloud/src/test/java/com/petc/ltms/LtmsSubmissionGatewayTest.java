@@ -3,6 +3,7 @@ package com.petc.ltms;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.petc.ltms.config.LtmsCenterConfigRepository;
 import com.petc.ltms.config.CenterLtmsAccreditationRepository;
+import com.petc.ltms.config.CenterLtmsTechnicianRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -28,6 +29,7 @@ class LtmsSubmissionGatewayTest {
     private LtmsCecNumberAllocator cecNumbers;
     private LtmsV2Client client;
     private CenterLtmsAccreditationRepository accreditations;
+    private CenterLtmsTechnicianRepository technicians;
     private LtmsSubmissionGateway gateway;
 
     @BeforeEach
@@ -37,8 +39,9 @@ class LtmsSubmissionGatewayTest {
         cecNumbers = mock(LtmsCecNumberAllocator.class);
         client = mock(LtmsV2Client.class);
         accreditations = mock(CenterLtmsAccreditationRepository.class);
+        technicians = mock(CenterLtmsTechnicianRepository.class);
         gateway = new LtmsSubmissionGateway(configs, resolver(), tokens, cecNumbers,
-                new CenterLtmsAccreditationResolver(accreditations, mapper), client, mapper);
+                new CenterLtmsAccreditationResolver(accreditations, technicians, mapper), client, mapper);
 
         var config = new LtmsCenterConfigRepository.LtmsCenterConfig(
                 "tenant-1", "center-1", "ltms-user", "PE-24-12345", "3012",
@@ -51,9 +54,11 @@ class LtmsSubmissionGatewayTest {
         when(tokens.getOrAcquire(any())).thenReturn(token("first-token"));
         when(tokens.refreshOnce(any())).thenReturn(token("refreshed-token"));
         when(accreditations.find("tenant-1")).thenReturn(Optional.of(
-                new CenterLtmsAccreditationRepository.Accreditation("tenant-1", "TESDA-1",
-                        java.time.LocalDate.now().plusDays(30), java.time.LocalDate.now().plusDays(30),
-                        java.time.LocalDate.now().plusDays(30), 0, OffsetDateTime.now())));
+                new CenterLtmsAccreditationRepository.Accreditation("tenant-1",
+                        java.time.LocalDate.now().plusDays(30), java.time.LocalDate.now().plusDays(30), 0, OffsetDateTime.now())));
+        when(technicians.findActive("tenant-1", "technician-1")).thenReturn(Optional.of(
+                new CenterLtmsTechnicianRepository.Technician("technician-1", "TECHNICIAN ONE", "TESDA-1",
+                        java.time.LocalDate.now().plusDays(30), true)));
     }
 
     @Test
@@ -145,7 +150,7 @@ class LtmsSubmissionGatewayTest {
                     "dotrVehicleGroup":"LIGHT","classification":"PRIVATE"},
                   "owner":{"ownerType":"INDIVIDUAL","lastName":"DELA CRUZ",
                     "firstName":"JUAN","address":"123 STREET","city":"MANILA"},
-                  "technician":{"technicianName":"TECHNICIAN ONE"},
+                  "technician":{"technicianId":"technician-1","technicianName":"TECHNICIAN ONE"},
                   "readings":{"co_pct":0.1,"hc_ppm":10,"co2_pct":12.0,
                     "o2_pct":1.2,"lambda_value":1.0,"rpm":900}
                 }

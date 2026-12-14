@@ -5,6 +5,7 @@ import com.petc.ltms.config.LtmsCenterConfigRepository;
 import com.petc.ltms.config.LtmsCenterConfigService;
 import com.petc.ltms.config.LtmsOnboardingService;
 import com.petc.ltms.config.CenterLtmsAccreditationRepository;
+import com.petc.ltms.config.CenterLtmsTechnicianRepository;
 import com.petc.audit.AuditService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -33,13 +34,16 @@ public class LtmsCenterConfigsController {
     private final LtmsCenterConfigService service;
     private final LtmsOnboardingService onboarding;
     private final CenterLtmsAccreditationRepository accreditations;
+    private final CenterLtmsTechnicianRepository technicians;
     private final AuditService audit;
 
     public LtmsCenterConfigsController(LtmsCenterConfigService service, LtmsOnboardingService onboarding,
-                                       CenterLtmsAccreditationRepository accreditations, AuditService audit) {
+                                       CenterLtmsAccreditationRepository accreditations,
+                                       CenterLtmsTechnicianRepository technicians, AuditService audit) {
         this.service = service;
         this.onboarding = onboarding;
         this.accreditations = accreditations;
+        this.technicians = technicians;
         this.audit = audit;
     }
 
@@ -65,15 +69,41 @@ public class LtmsCenterConfigsController {
         var actor = actor(principal);
         service.find(tenantId); // validates that the target center exists
         var saved = accreditations.save(tenantId, new CenterLtmsAccreditationRepository.Draft(
-                request.tesdaAccrNo().trim(), request.tesdaExpDate(), request.petcAccrExp(), request.petcAuthExp()),
+                request.petcAccrExp(), request.petcAuthExp()),
                 request.revision(), actor.id()).orElseThrow(() ->
                 new org.springframework.web.server.ResponseStatusException(HttpStatus.CONFLICT,
                         "Accreditation was changed by another administrator; reload and try again"));
         audit.recordSuperAdmin(actor.id(), actor.label(), tenantId, "LTMS_ACCREDITATION_UPDATED",
                 "center_ltms_accreditation", tenantId, Map.of("changedFields",
-                java.util.List.of("tesdaAccrNo", "tesdaExpDate", "petcAccrExp", "petcAuthExp"),
+                java.util.List.of("petcAccrExp", "petcAuthExp"),
                 "revision", saved.revision()));
         return accreditationResponse(saved);
+    }
+
+    @GetMapping("/{tenantId}/technicians")
+    public java.util.List<TechnicianResponse> listTechnicians(@PathVariable String tenantId) {
+        return technicians.list(requireTenantId(tenantId), false).stream().map(LtmsCenterConfigsController::technicianResponse).toList();
+    }
+
+    @PostMapping("/{tenantId}/technicians")
+    @ResponseStatus(HttpStatus.CREATED)
+    public TechnicianResponse createTechnician(@PathVariable String tenantId, @Valid @RequestBody TechnicianRequest request,
+                                               @AuthenticationPrincipal JwtAuthFilter.PetcUserPrincipal principal) {
+        tenantId = requireTenantId(tenantId); var actor = actor(principal); service.find(tenantId);
+        var saved = technicians.create(tenantId, technicianDraft(request), actor.id());
+        audit.recordSuperAdmin(actor.id(), actor.label(), tenantId, "LTMS_TECHNICIAN_CREATED", "center_ltms_technician", saved.id(), Map.of("fullName", saved.fullName()));
+        return technicianResponse(saved);
+    }
+
+    @PutMapping("/{tenantId}/technicians/{technicianId}")
+    public TechnicianResponse updateTechnician(@PathVariable String tenantId, @PathVariable String technicianId,
+                                               @Valid @RequestBody TechnicianRequest request,
+                                               @AuthenticationPrincipal JwtAuthFilter.PetcUserPrincipal principal) {
+        tenantId = requireTenantId(tenantId); var actor = actor(principal);
+        var saved = technicians.update(tenantId, technicianId, technicianDraft(request), request.active(), actor.id())
+                .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_FOUND, "Technician not found"));
+        audit.recordSuperAdmin(actor.id(), actor.label(), tenantId, "LTMS_TECHNICIAN_UPDATED", "center_ltms_technician", saved.id(), Map.of("fullName", saved.fullName(), "active", saved.active()));
+        return technicianResponse(saved);
     }
 
     @PutMapping("/{tenantId}")
@@ -131,8 +161,14 @@ public class LtmsCenterConfigsController {
     }
 
     private static AccreditationResponse accreditationResponse(CenterLtmsAccreditationRepository.Accreditation value) {
-        return new AccreditationResponse(value.tesdaAccrNo(), value.tesdaExpDate(), value.petcAccrExp(),
-                value.petcAuthExp(), value.revision(), value.updatedAt());
+        return new AccreditationResponse(value.petcAccrExp(), value.petcAuthExp(), value.revision(), value.updatedAt());
+    }
+
+    private static CenterLtmsTechnicianRepository.Draft technicianDraft(TechnicianRequest request) {
+        return new CenterLtmsTechnicianRepository.Draft(request.fullName().trim(), request.tesdaAccrNo().trim(), request.tesdaExpDate());
+    }
+    private static TechnicianResponse technicianResponse(CenterLtmsTechnicianRepository.Technician value) {
+        return new TechnicianResponse(value.id(), value.fullName(), value.tesdaAccrNo(), value.tesdaExpDate(), value.active());
     }
 
     private static LtmsCenterConfigResponse response(LtmsCenterConfigRepository.LtmsCenterConfig config) {
@@ -160,14 +196,16 @@ public class LtmsCenterConfigsController {
     ) {}
 
     public record AccreditationRequest(
-            @NotBlank @Size(max = 256) String tesdaAccrNo,
-            @NotNull LocalDate tesdaExpDate, @NotNull LocalDate petcAccrExp,
+            @NotNull LocalDate petcAccrExp,
             @NotNull LocalDate petcAuthExp, @jakarta.validation.constraints.Min(0) int revision
     ) {}
 
-    public record AccreditationResponse(String tesdaAccrNo, LocalDate tesdaExpDate,
-                                        LocalDate petcAccrExp, LocalDate petcAuthExp,
+    public record AccreditationResponse(LocalDate petcAccrExp, LocalDate petcAuthExp,
                                         int revision, OffsetDateTime updatedAt) {}
+    public record TechnicianRequest(@NotBlank @Size(max = 256) String fullName,
+                                    @NotBlank @Size(max = 256) String tesdaAccrNo,
+                                    @NotNull LocalDate tesdaExpDate, boolean active) {}
+    public record TechnicianResponse(String id, String fullName, String tesdaAccrNo, LocalDate tesdaExpDate, boolean active) {}
 
     /** Secret references and all password/JWT material are intentionally omitted. */
     public record LtmsCenterConfigResponse(

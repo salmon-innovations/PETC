@@ -35,6 +35,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/registry/**").permitAll()
                 .requestMatchers("/api/photos/**").permitAll()
                 .requestMatchers("/api/lanes/me", "/api/lanes/me/quota").permitAll()
+                .requestMatchers("/api/ltms/technicians/me").permitAll()
                 .requestMatchers("/api/hardware-lock/unlock").permitAll()
                 .requestMatchers("/api/payments/paymongo/webhook").permitAll()
                 .requestMatchers("/api/billing/me", "/api/billing/me/**").permitAll()
