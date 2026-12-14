@@ -29,6 +29,7 @@ export interface GasLivePanelProps {
   simulated?: boolean;
   onStart?: () => void;
   onStopMachine: () => void;
+  stopping?: boolean;
   disabled?: boolean;
   statusMessage?: string;
 }
@@ -53,6 +54,7 @@ export function GasLivePanel({
   simulated = false,
   onStart,
   onStopMachine,
+  stopping = false,
   disabled = false,
   statusMessage,
 }: GasLivePanelProps) {
@@ -156,15 +158,19 @@ export function GasLivePanel({
 
         <div className="rounded-2xl bg-[#10192e] border border-slate-800/90 p-6 space-y-2.5">
           <h3 className="text-sm font-extrabold tracking-wider text-slate-200">GAS TEST STATUS</h3>
-          <p className="text-sm text-slate-300 font-medium">{hasAnyReading ? "Gas emission readings successfully received." : "Waiting for analyzer measurements."}</p>
+          <p className="text-sm text-slate-300 font-medium">{error
+            ? "No gas result was saved. Check the analyzer connection and start a new test."
+            : hasAnyReading
+              ? "Live gas emission readings received."
+              : "Waiting for analyzer measurements."}</p>
           {photoCaptured ? <p className="flex items-center gap-2 text-sm text-emerald-300 font-bold"><Check size={16} weight="bold" /><span>Photo captured</span></p> : <p className="text-xs text-slate-400">Vehicle photo verification required following gas measurement.</p>}
           {queuedForLtms && <p className="text-sm text-slate-200 font-medium">Test queued for LTMS upload. Open the <strong>LTMS Upload</strong> page.</p>}
         </div>
 
         <div className="flex items-center justify-end gap-3 pt-2">
           {running && (
-            <motion.button whileTap={{ scale: 0.96 }} type="button" onClick={onStopMachine} className="flex items-center gap-2.5 rounded-2xl bg-red-600 hover:bg-red-500 px-7 py-3 text-sm font-black cursor-pointer shadow-lg min-h-[44px]">
-              <StopCircle size={20} weight="fill" /> <span>Stop Machine</span>
+            <motion.button whileTap={{ scale: 0.96 }} type="button" onClick={onStopMachine} disabled={stopping} className="flex items-center gap-2.5 rounded-2xl bg-red-600 hover:bg-red-500 px-7 py-3 text-sm font-black cursor-pointer shadow-lg min-h-[44px] disabled:cursor-wait disabled:opacity-70">
+              <StopCircle size={20} weight="fill" /> <span>{stopping ? "Stopping…" : "Stop Machine"}</span>
             </motion.button>
           )}
           {!running && onStart && (

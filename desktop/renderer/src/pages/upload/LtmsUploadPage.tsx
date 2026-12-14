@@ -292,10 +292,17 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
     lookupMutation.mutate(test.plateNumber);
   }, [requiresManualEntry, test.plateNumber]);
 
-  const verdict = useMemo(
-    () => evaluateEmission(vehicle.fuelType, detail?.readings ?? {}, engineFlags),
-    [detail?.readings, engineFlags, vehicle.fuelType],
-  );
+  const verdict = useMemo(() => {
+    const calculated = evaluateEmission(vehicle.fuelType, detail?.readings ?? {}, engineFlags);
+    // The test record is the authoritative captured result.  Older records
+    // without a saved verdict retain the existing display-only calculation.
+    if (typeof detail?.passFail !== "boolean") return calculated;
+    return {
+      ...calculated,
+      pass: detail.passFail,
+      label: detail.passFail ? "PASS" as const : "FAIL" as const,
+    };
+  }, [detail?.passFail, detail?.readings, engineFlags, vehicle.fuelType]);
 
   const payload = useMemo(() => ({
     centerName: "PETC Center",
@@ -314,7 +321,13 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
   const submitMutation = useMutation<LtmsSubmitResponse>({
     mutationFn: () => sidecarClient.submitUpload(payload),
     onSuccess: (res) => {
-      triggerAlert.success("LTMS Submission Sent", `Test record for ${test.plateNumber} transmitted to LTMS (${res.state})`);
+      if (isLtmsSuccessState(res.state)) {
+        triggerAlert.success("LTMS Submission Accepted", `Test record for ${test.plateNumber} was accepted by LTMS.`);
+      } else if (isLtmsNonterminalState(res.state)) {
+        triggerAlert.edit("LTMS Submission Queued", `Test record for ${test.plateNumber} is awaiting LTMS processing (${res.state}).`);
+      } else {
+        triggerAlert.error("LTMS Submission Requires Action", res.rejectionReason ?? `LTMS returned ${res.state}. Correct the listed issue before retrying.`);
+      }
       qc.invalidateQueries({ queryKey: ["tests", "pending-ltms"] });
       qc.invalidateQueries({ queryKey: ["test-detail", test.id] });
       qc.invalidateQueries({ queryKey: ["tests", "all"] });

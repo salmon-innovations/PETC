@@ -56,12 +56,13 @@ export interface TestResultResponse {
 }
 
 export interface LiveResultResponse {
-  state: "ready" | "waiting";
-  sessionToken: string;
-  passFail: boolean | null;
-  fuelType: string;
-  readings: Record<string, number | null>;
-  capturedAt: string;
+  state: "ready" | "waiting" | "failed";
+  message?: string;
+  sessionToken?: string;
+  passFail?: boolean | null;
+  fuelType?: string;
+  readings?: Record<string, number | null>;
+  capturedAt?: string;
 }
 
 export interface PrintReceiptRequest {
@@ -473,6 +474,7 @@ export const sidecarClient = {
     if (status === 202) return null;
     return {
       state: data.state,
+      message: data.message,
       sessionToken: data.session_token,
       passFail: data.pass_fail,
       fuelType: data.fuel_type,

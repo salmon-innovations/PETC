@@ -26,6 +26,19 @@ interface LtmsStatus {
   credentialVerificationState: string;
 }
 
+interface AccreditationStatus {
+  tesdaAccrNo: string;
+  tesdaExpDate: string;
+  petcAccrExp: string;
+  petcAuthExp: string;
+  revision: number;
+  updatedAt: string;
+}
+
+const emptyAccreditation: AccreditationStatus = {
+  tesdaAccrNo: "", tesdaExpDate: "", petcAccrExp: "", petcAuthExp: "", revision: 0, updatedAt: "",
+};
+
 export default function CenterOnboardingPanel({ tenantId }: { tenantId: string }) {
   const qc = useQueryClient();
   const contactPath = `/tenants/${tenantId}/billing-contact`;
@@ -33,8 +46,10 @@ export default function CenterOnboardingPanel({ tenantId }: { tenantId: string }
   const [contactDraft, setContactDraft] = useState<BillingContact | null>(null);
   const [ltmsDraft, setLtmsDraft] = useState(emptyLtmsSetup);
   const [showSetup, setShowSetup] = useState(false);
+  const [accreditationDraft, setAccreditationDraft] = useState<AccreditationStatus | null>(null);
   const contactKey = ["billing-contact", tenantId];
   const ltmsKey = ["ltms-config", tenantId];
+  const accreditationKey = ["ltms-accreditation", tenantId];
 
   const contact = useQuery({
     queryKey: contactKey,
@@ -58,6 +73,23 @@ export default function CenterOnboardingPanel({ tenantId }: { tenantId: string }
         if (isAxiosError(e) && e.response?.status === 404) return null;
         throw e;
       }
+    },
+  });
+
+  const accreditation = useQuery({
+    queryKey: accreditationKey,
+    queryFn: async () => {
+      const response = await api.get<AccreditationStatus>(`${ltmsPath}/accreditation`);
+      return response.status === 204 ? null : response.data;
+    },
+  });
+
+  const saveAccreditation = useMutation({
+    mutationFn: async (value: AccreditationStatus) =>
+      (await api.put<AccreditationStatus>(`${ltmsPath}/accreditation`, value)).data,
+    onSuccess: (value) => {
+      qc.setQueryData(accreditationKey, value);
+      setAccreditationDraft(null);
     },
   });
 
@@ -205,6 +237,48 @@ export default function CenterOnboardingPanel({ tenantId }: { tenantId: string }
             Unable to load LTMS status.
           </p>
         )}
+
+        <form
+          className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            saveAccreditation.mutate(accreditationDraft ?? accreditation.data ?? emptyAccreditation);
+          }}
+        >
+          <div>
+            <h3 className="text-xs font-black text-slate-800">Accreditation</h3>
+            <p className="text-xs text-slate-500 mt-0.5">Cloud-approved values sent to LTMS. All dates use YYYY-MM-DD.</p>
+          </div>
+          {([
+            ["tesdaAccrNo", "TESDA accreditation number", "text"],
+            ["tesdaExpDate", "TESDA credential expiry", "date"],
+            ["petcAccrExp", "DTI certificate expiry", "date"],
+            ["petcAuthExp", "DOTr authorization expiry", "date"],
+          ] as const).map(([field, label, type]) => {
+            const value = accreditationDraft ?? accreditation.data ?? emptyAccreditation;
+            return (
+              <label key={field} className="block text-xs font-bold text-slate-600">
+                {label}
+                <input
+                  required
+                  type={type}
+                  value={value[field]}
+                  onChange={(e) => setAccreditationDraft({ ...value, [field]: e.target.value })}
+                  className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800"
+                />
+              </label>
+            );
+          })}
+          <div className="flex items-center gap-3">
+            <button type="submit" disabled={saveAccreditation.isPending}
+              className="rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-4 py-2 text-xs font-extrabold text-white disabled:opacity-50">
+              {saveAccreditation.isPending ? "Saving…" : "Save accreditation"}
+            </button>
+            {accreditation.data && <span className="text-xs text-slate-500">Revision {accreditation.data.revision}</span>}
+          </div>
+          {accreditation.isError && <p role="alert" className="text-xs font-bold text-red-600">Unable to load accreditation.</p>}
+          {saveAccreditation.error && <p role="alert" className="text-xs font-bold text-red-600">{requestMessage(saveAccreditation.error, "Unable to save accreditation.")}</p>}
+        </form>
 
         <AnimatePresence>
           {showSetup && ltms.data === null && (

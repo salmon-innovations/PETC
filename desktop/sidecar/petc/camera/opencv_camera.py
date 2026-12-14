@@ -5,10 +5,12 @@ On macOS this hits AVFoundation, on Windows it hits Media Foundation / DirectSho
 on Linux it hits V4L2 — all transparently via cv2.VideoCapture. The device index
 is configurable via app_settings (camera.device, default 0).
 
-We open and warm up the camera once at startup so the first capture() call
-doesn't pay the camera-initialisation cost (which can be 1-2s on some webcams).
-A short "grab a few discard frames" warmup also lets the auto-exposure stabilise
-before the first photo.
+The Electron renderer owns the live WebRTC preview and submits its captured
+verification photo to the sidecar. On cameras that allow only one client, an
+OpenCV handle kept open by the sidecar prevents that preview from starting.
+``open()`` therefore validates the configured device and immediately releases
+it. The legacy sidecar capture endpoint opens the device only for its own
+single still capture.
 """
 from __future__ import annotations
 
@@ -33,7 +35,9 @@ class OpenCvCameraCapture(CameraCapture):
     def __init__(self, device_index: int = 0, camera_id: str | None = None) -> None:
         self._device_index = device_index
         self._camera_id = camera_id or f"opencv-cam-{device_index}"
-        self._cap = None  # cv2.VideoCapture, set in open()
+        # A handle is only retained if a compatible caller supplies one.  The
+        # normal renderer-backed workflow must not monopolize the webcam.
+        self._cap = None
         self._lock = threading.Lock()
 
     def open(self) -> None:
@@ -41,12 +45,14 @@ class OpenCvCameraCapture(CameraCapture):
 
         cap = cv2.VideoCapture(self._device_index)
         if not cap.isOpened():
+            cap.release()
             raise CaptureError(f"Could not open camera at index {self._device_index}")
-        # Discard a few frames so auto-exposure / white balance stabilise
-        for _ in range(_WARMUP_FRAMES):
-            cap.read()
-        self._cap = cap
-        logger.info("OpenCvCamera opened: %s (device %d)", self._camera_id, self._device_index)
+        try:
+            for _ in range(_WARMUP_FRAMES):
+                cap.read()
+        finally:
+            cap.release()
+        logger.info("OpenCvCamera validated: %s (device %d)", self._camera_id, self._device_index)
 
     def close(self) -> None:
         with self._lock:
@@ -58,20 +64,29 @@ class OpenCvCameraCapture(CameraCapture):
         import cv2
 
         with self._lock:
-            if self._cap is None:
-                raise CaptureError("Camera not opened")
-            ok, frame = self._cap.read()
-            if not ok or frame is None:
-                raise CaptureError("Camera read failed — device may have been unplugged")
-            ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), _JPEG_QUALITY])
-            if not ok:
-                raise CaptureError("JPEG encode failed")
-            return Photo(
-                data=bytes(buf),
-                mime_type="image/jpeg",
-                captured_at=datetime.now(timezone.utc),
-                camera_id=self._camera_id,
-            )
+            cap = self._cap
+            close_after_capture = cap is None
+            if cap is None:
+                cap = cv2.VideoCapture(self._device_index)
+                if not cap.isOpened():
+                    cap.release()
+                    raise CaptureError(f"Could not open camera at index {self._device_index}")
+            try:
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    raise CaptureError("Camera read failed — device may have been unplugged")
+                ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), _JPEG_QUALITY])
+                if not ok:
+                    raise CaptureError("JPEG encode failed")
+                return Photo(
+                    data=bytes(buf),
+                    mime_type="image/jpeg",
+                    captured_at=datetime.now(timezone.utc),
+                    camera_id=self._camera_id,
+                )
+            finally:
+                if close_after_capture:
+                    cap.release()
 
 
 def list_available_cameras(max_index: int = 9) -> list[dict]:

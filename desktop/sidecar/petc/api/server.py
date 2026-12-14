@@ -21,7 +21,7 @@ import uvicorn
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile, status
 import httpx
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
 from ..analyzer.base import Analyzer, AnalyzerConnectionError, AnalyzerTimeoutError, FuelType
@@ -41,6 +41,24 @@ from ..runtime import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _evaluated_pass_fail(fuel_type: FuelType | str, readings: dict, analyzer_value: bool | None) -> bool | None:
+    """Return the one persisted verdict used by Run Test and LTMS Upload.
+
+    Prefer an explicit analyzer verdict.  MQ-550 frames do not include one, so
+    apply the same existing gas/diesel limits that the upload screen previously
+    applied client-side.  Persisting the result here prevents the upload wizard
+    from silently producing a different verdict for the same saved frame.
+    """
+    if analyzer_value is not None:
+        return analyzer_value
+    try:
+        if (fuel_type.value if isinstance(fuel_type, FuelType) else fuel_type).upper() == FuelType.GAS.value:
+            return float(readings["co_pct"]) <= 3.5 and float(readings["hc_ppm"]) <= 600
+        return float(readings["opacity_pct"]) <= 65 and float(readings["k_value"]) <= 2.5
+    except (KeyError, TypeError, ValueError):
+        return None
 
 app = FastAPI(title="PETC Sidecar", version="0.1.0")
 
@@ -434,7 +452,12 @@ def _commissioning_check(config) -> dict:
     }
 
 
-@app.get("/commissioning/access", status_code=status.HTTP_204_NO_CONTENT)
+@app.get(
+    "/commissioning/access",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
+    response_class=Response,
+)
 def check_commissioning_access(_: None = Depends(_require_commissioning_capability)) -> None:
     """Check the same desktop capability and session required to reconfigure."""
 
@@ -954,7 +977,8 @@ def get_result(
                 )
 
         test.fuel_type = result.fuel_type.value
-        test.pass_fail = result.pass_fail
+        persisted_pass_fail = _evaluated_pass_fail(result.fuel_type, readings, result.pass_fail)
+        test.pass_fail = persisted_pass_fail
         test.analyzer_serial = result.serial_no
         test.raw_bytes_hex = raw_bytes_hex
         test.tested_at = captured_at
@@ -973,7 +997,7 @@ def get_result(
             "serialNo": result.serial_no,
             "captureElapsedSeconds": round(elapsed, 4),
             "captureSequence": result.capture_sequence,
-            "passFail": result.pass_fail,
+            "passFail": persisted_pass_fail,
         }, test.operator_id)
         session.commit()
 
@@ -986,7 +1010,7 @@ def get_result(
             "plate_number": plate_number,
             "fuel_type": result.fuel_type.value,
             "inspection_purpose": inspection_purpose,
-            "pass_fail": result.pass_fail,
+            "pass_fail": persisted_pass_fail,
             "serial_no": result.serial_no,
             "captured_at": captured_at.isoformat(),
             "readings": readings,
@@ -999,7 +1023,7 @@ def get_result(
     return TestResultResponse(
         test_id=test_id,
         session_token=session_token,
-        pass_fail=result.pass_fail,
+        pass_fail=persisted_pass_fail,
         fuel_type=result.fuel_type.value,
         readings=readings,
         captured_at=captured_at.isoformat(),
@@ -1014,6 +1038,9 @@ def get_live_result(
 ):
     """Return the current analyzer frame without consuming or saving it."""
     try:
+        error = analyzer.acquisition_error(session_token)
+        if error is not None:
+            return {"state": "failed", "message": error}
         result = analyzer.live_result(session_token)
     except AnalyzerConnectionError as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
@@ -1044,10 +1071,15 @@ def abort_test(
 def stop_analyzer(
     analyzer: Analyzer = Depends(_get_analyzer),
 ) -> dict:
-    """Halt any active acquisition and reset/disconnect the analyzer serial port."""
+    """Halt an active acquisition without disconnecting the configured analyzer."""
     try:
-        analyzer.disconnect()
-        return {"status": "stopped", "message": "Analyzer hardware stopped"}
+        stopped = analyzer.stop_acquisition()
+        if stopped is False:
+            return {
+                "status": "error",
+                "message": "MQ-550 Pump Off command could not be sent. Use the analyzer STOP control and check COM connection.",
+            }
+        return {"status": "stopped", "message": "Analyzer reading stopped; serial connection remains open"}
     except Exception as exc:
         logger.warning("Error stopping analyzer hardware: %s", exc)
         return {"status": "error", "message": "The analyzer could not be stopped. Check the hardware connection."}
@@ -1539,10 +1571,34 @@ def submit_upload_v1(
         payload["hddserial"] = physical_system_drive_serial()
 
         vehicle = payload.get("vehicle", {})
-        readings = payload.get("readings") or _readings_for_test(test)
-        if (vehicle.get("fuelType") or test.fuel_type).upper() == "DIESEL":
-            readings = _zero_fill_diesel_readings(readings)
-            payload["readings"] = readings
+        # Measurements and the result are immutable once the analyzer frame is
+        # captured.  Do not let the upload wizard's browser state replace them.
+        saved_readings = _readings_for_test(test)
+        if not saved_readings:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "No saved analyzer readings exist for this test")
+        is_diesel_submission = (vehicle.get("fuelType") or test.fuel_type).upper() == "DIESEL"
+        # Diesel has an existing, supported zero-fill compatibility path for
+        # analyzers that do not provide optional gas fields.  Gas frames are
+        # always sent exactly as captured.
+        readings = (
+            _zero_fill_diesel_readings(payload.get("readings") or saved_readings)
+            if is_diesel_submission
+            else saved_readings
+        )
+        payload["readings"] = readings
+        captured_verdict = test.pass_fail
+        if captured_verdict is None:
+            captured_verdict = _evaluated_pass_fail(test.fuel_type, saved_readings, None)
+            if captured_verdict is None:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "The saved analyzer readings cannot be evaluated")
+            # Upgrade a legacy record as it is submitted, using its unchanged
+            # saved readings.  New captures already persist this value.
+            test.pass_fail = captured_verdict
+        payload["verdict"] = {
+            "pass": captured_verdict,
+            "label": "PASS" if captured_verdict else "FAIL",
+            "reasons": payload.get("verdict", {}).get("reasons", []),
+        }
         _validate_submission_payload(payload, test, readings, len(test.photos))
 
         # Collect photo rows now (before session closes)
@@ -2574,22 +2630,17 @@ def _validate_readings_for_do(fuel_type: str, readings: dict) -> None:
     _validate_machine_readings(fuel_type, readings)
     rpm = readings.get("rpm")
     if rpm is None:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "reading rpm is required")
+        # LTO/LTMS confirmed RPM is not required for this gas submission path.
+        return
     try:
         numeric_rpm = float(rpm)
     except (TypeError, ValueError) as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "reading rpm must be numeric") from exc
-    if fuel_type.upper() != "DIESEL" and numeric_rpm <= 0:
+    if numeric_rpm < 0:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "reading rpm must be greater than zero under DO 2023-008",
+            "reading rpm must be zero or greater",
         )
-    # Temporarily disabled for DIESEL: allow zero when the analyzer supplies no RPM.
-    # if fuel_type.upper() == "DIESEL" and numeric_rpm <= 0:
-    #     raise HTTPException(
-    #         status.HTTP_422_UNPROCESSABLE_ENTITY,
-    #         "reading rpm must be greater than zero under DO 2023-008",
-    #     )
 
 
 def _validate_submission_payload(payload: dict, test, readings: dict, photo_count: int) -> None:

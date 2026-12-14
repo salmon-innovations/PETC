@@ -77,23 +77,6 @@ function analyzerSourceLabel(type: string, fuelType: string, port: string): stri
   return `${brand} / ${adapter} / ${port}`;
 }
 
-function mockGasReadings(): Record<string, number | null> {
-  const elapsed = Date.now() / 1000;
-  const pulse = Math.max(0, Math.sin(elapsed * 1.7));
-  const spike = Math.floor(elapsed * 2) % 9 <= 1 ? 1 : 0;
-  const ripple = Math.sin(elapsed * 4.3);
-  return {
-    co_pct: Number((0.08 + pulse * 0.05 + spike * 0.09).toFixed(2)),
-    hc_ppm: Math.round(55 + pulse * 35 + spike * 95),
-    co2_pct: Number((13.4 + pulse * 0.9 + ripple * 0.2).toFixed(1)),
-    o2_pct: Number(Math.max(0.1, 0.9 - pulse * 0.35 - spike * 0.25).toFixed(1)),
-    lambda_value: Number((0.992 + ripple * 0.012 - spike * 0.018).toFixed(3)),
-    no_ppm: Math.round(spike * 18 + pulse * 5),
-    rpm: Math.round(850 + pulse * 850 + spike * 1250),
-    oil_temp_c: Number((82 + pulse * 2 + spike * 0.8).toFixed(1)),
-  };
-}
-
 export default function RunTestPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -103,6 +86,7 @@ export default function RunTestPage() {
   const [gasLiveReadings, setGasLiveReadings] = useState<Record<string, number | null> | null>(null);
   const [gasStatusMessage, setGasStatusMessage] = useState("");
   const [gasSessionToken, setGasSessionToken] = useState<string | null>(null);
+  const [isStoppingGas, setIsStoppingGas] = useState(false);
   const [step, setStep] = useState<Step>("idle");
   const [errorMessage, setErrorMessage] = useState("");
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
@@ -214,8 +198,7 @@ export default function RunTestPage() {
       }
 
       if (values.fuelType === "GAS") {
-        if (isMock) setGasLiveReadings(mockGasReadings());
-        setGasStatusMessage("Live gas readings are updating. Press Stop Machine to finish and save the result.");
+        setGasStatusMessage("Waiting for a live gas reading from the analyzer. Stop Machine saves the latest frame.");
         return null;
       }
 
@@ -292,20 +275,24 @@ export default function RunTestPage() {
       try {
         const live = await sidecarClient.getLiveResult(token);
         if (!alive) return;
+        if (live?.state === "failed") {
+          activeToken.current = null;
+          setGasSessionToken(null);
+          setGasStatusMessage("");
+          setErrorMessage(live.message ?? "The analyzer did not return a valid reading. Start a new test.");
+          triggerAlert.error("Gas Analyzer Error", live.message ?? "Start a new test after checking the analyzer.");
+          setStep("error");
+          return;
+        }
         if (live?.readings) {
           setGasLiveReadings(live.readings);
-          setGasStatusMessage("Live gas readings are updating. Press Stop Machine to finish and save the result.");
+          setGasStatusMessage("Live gas readings are updating. Stop Machine saves the latest frame.");
         } else {
           setGasStatusMessage("Sampling exhaust emissions from analyzer...");
         }
       } catch (err) {
         if (!alive) return;
-        if (isMock) {
-          setGasLiveReadings(mockGasReadings());
-          setGasStatusMessage("Live gas readings are updating. Press Stop Machine to finish and save the result.");
-        } else {
-          setGasStatusMessage("Waiting for live analyzer data...");
-        }
+        setGasStatusMessage("Waiting for live analyzer data...");
       }
     };
 
@@ -315,7 +302,7 @@ export default function RunTestPage() {
       alive = false;
       window.clearInterval(interval);
     };
-  }, [gasSessionToken, isDiesel, isMock, step]);
+  }, [gasSessionToken, isDiesel, step]);
 
   // Action to snap photo after result is obtained
   const handleSnapPhoto = async () => {
@@ -357,6 +344,7 @@ export default function RunTestPage() {
     setGasLiveReadings(null);
     setGasSessionToken(null);
     setGasStatusMessage("");
+    setIsStoppingGas(false);
     startMutation.reset();
   };
 
@@ -384,6 +372,8 @@ export default function RunTestPage() {
     const token = activeToken.current;
 
     if (token && !isDiesel) {
+      if (isStoppingGas) return;
+      setIsStoppingGas(true);
       setGasStatusMessage("Stopping machine and saving the latest gas result...");
       try {
         const data = await sidecarClient.getResult(token);
@@ -391,7 +381,7 @@ export default function RunTestPage() {
         setCaptureSequence(data.captureSequence ?? null);
         setGasLiveReadings(data.readings);
         setResult(data);
-        triggerAlert.success("Gas Test Saved", "Latest gas readings recorded. Please capture vehicle photo.");
+        triggerAlert.success("Gas Test Saved", "Latest gas reading recorded. Please capture vehicle photo.");
         setStep("photo_capture");
         queryClient.invalidateQueries({ queryKey: ["tests", "pending-ltms"] });
       } catch (error) {
@@ -404,13 +394,13 @@ export default function RunTestPage() {
               ? error.message
               : "Could not get the gas result. Check the analyzer connection and try again.",
         );
+        activeToken.current = null;
+        setGasSessionToken(null);
         setStep("error");
       } finally {
-        try {
-          await sidecarClient.stopAnalyzer();
-        } catch (err) {
-          console.warn("Could not stop analyzer hardware:", err);
-        }
+        // GET /result performs the MQ-550 Pump Off transaction together with
+        // finalising the captured frame. Do not send a second 0x02 command.
+        setIsStoppingGas(false);
       }
       return;
     }
@@ -679,6 +669,7 @@ export default function RunTestPage() {
           statusMessage={gasStatusMessage}
           onStart={handleSubmit((v) => startMutation.mutate(v))}
           onStopMachine={() => void stopMachine()}
+          stopping={isStoppingGas}
           disabled={startMutation.isPending || startBlocked || !!startMessage}
         />
       )}
