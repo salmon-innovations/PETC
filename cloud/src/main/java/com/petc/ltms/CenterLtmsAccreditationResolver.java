@@ -10,10 +10,12 @@ import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 
 /** Replaces untrusted desktop accreditation with the approved cloud record. */
 @Component
 public class CenterLtmsAccreditationResolver {
+    private static final DateTimeFormatter LTMS_ACCREDITATION_TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
     private final CenterLtmsAccreditationRepository repository;
     private final CenterLtmsTechnicianRepository technicians;
     private final ObjectMapper mapper;
@@ -45,14 +47,21 @@ public class CenterLtmsAccreditationResolver {
         trusted.remove("accreditation");
         ObjectNode block = mapper.createObjectNode();
         block.put("tesda_accr_no", technician.tesdaAccrNo());
-        block.put("tesda_exp_date", technician.tesdaExpDate().toString());
-        block.put("petc_accr_exp", accreditation.petcAccrExp().toString());
-        block.put("petc_auth_exp", accreditation.petcAuthExp().toString());
+        // LTMS validates these certificate expiry values as local timestamps,
+        // not ISO dates. The portal stores a date; midnight is the only
+        // invented component at this outbound protocol boundary.
+        block.put("tesda_exp_date", ltmsTimestamp(technician.tesdaExpDate()));
+        block.put("petc_accr_exp", ltmsTimestamp(accreditation.petcAccrExp()));
+        block.put("petc_auth_exp", ltmsTimestamp(accreditation.petcAuthExp()));
         trusted.set("accreditation", block);
         return trusted;
     }
 
     private static IllegalArgumentException blocked(String reason) {
         return new IllegalArgumentException("LTMS upload blocked: " + reason + ". Update LTMS accreditation settings.");
+    }
+
+    private static String ltmsTimestamp(LocalDate date) {
+        return date.atStartOfDay().format(LTMS_ACCREDITATION_TIMESTAMP);
     }
 }
