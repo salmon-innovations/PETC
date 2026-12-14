@@ -82,6 +82,8 @@ class EmissionTest(Base):
     operator_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"), nullable=False)
     plate_number: Mapped[str] = mapped_column(String, nullable=False, index=True)
     fuel_type: Mapped[str] = mapped_column(String, nullable=False)  # GAS | DIESEL
+    vehicle_type: Mapped[Optional[str]] = mapped_column(String)
+    year_model: Mapped[Optional[int]] = mapped_column(Integer)
     inspection_purpose: Mapped[str] = mapped_column(String, nullable=False, default="FOR_RENEWAL")
     pass_fail: Mapped[Optional[bool]] = mapped_column(Boolean)
     session_token: Mapped[str] = mapped_column(String, nullable=False)
