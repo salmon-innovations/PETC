@@ -83,6 +83,12 @@ class LtmsSubmissionGatewayTest {
         assertThat(request.getValue().payload().at("/vehicle/classification").asText()).isEqualTo("PRIVATE");
         assertThat(request.getValue().payload().at("/inspection/nox").isNull()).isTrue();
         assertThat(request.getValue().payload().at("/accreditation/tesda_accr_no").asText()).isEqualTo("TESDA-1");
+        assertThat(request.getValue().payload().at("/accreditation/tesda_exp_date").asText())
+                .matches("\\d{4}-\\d{2}-\\d{2}T00:00:00");
+        assertThat(request.getValue().payload().at("/accreditation/petc_accr_exp").asText())
+                .matches("\\d{4}-\\d{2}-\\d{2}T00:00:00");
+        assertThat(request.getValue().payload().at("/accreditation/petc_auth_exp").asText())
+                .matches("\\d{4}-\\d{2}-\\d{2}T00:00:00");
     }
 
     @Test
