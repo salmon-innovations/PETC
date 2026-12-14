@@ -18,6 +18,7 @@ public class LtmsSubmissionGateway {
     private final LtmsCredentialsResolver credentialsResolver;
     private final LtmsTokenManager tokens;
     private final LtmsCecNumberAllocator cecNumbers;
+    private final CenterLtmsAccreditationResolver accreditationResolver;
     private final LtmsCecPayloadMapper payloadMapper;
     private final LtmsV2Client client;
     private final ObjectMapper mapper;
@@ -27,6 +28,7 @@ public class LtmsSubmissionGateway {
             LtmsCredentialsResolver credentialsResolver,
             LtmsTokenManager tokens,
             LtmsCecNumberAllocator cecNumbers,
+            CenterLtmsAccreditationResolver accreditationResolver,
             LtmsV2Client client,
             ObjectMapper mapper
     ) {
@@ -34,6 +36,7 @@ public class LtmsSubmissionGateway {
         this.credentialsResolver = credentialsResolver;
         this.tokens = tokens;
         this.cecNumbers = cecNumbers;
+        this.accreditationResolver = accreditationResolver;
         this.client = client;
         this.mapper = mapper;
         this.payloadMapper = new LtmsCecPayloadMapper(mapper);
@@ -51,8 +54,10 @@ public class LtmsSubmissionGateway {
             throw new IllegalStateException("Only a production LTMS center configuration may upload CEC records");
         }
 
+        // Never trust a workstation-provided accreditation. Validate and add
+        // the center record before a CEC is consumed or LTMS is contacted.
+        JsonNode canonical = accreditationResolver.apply(tenantId, parse(canonicalPayloadJson));
         var allocation = cecNumbers.allocateForSubmission(submissionId, tenantId, config.petcCode());
-        JsonNode canonical = parse(canonicalPayloadJson);
         LtmsDtos.CecUploadRequest request = payloadMapper.map(canonical, allocation.cecNumber());
 
         return credentialsResolver.withCredentials(config, credentials -> {

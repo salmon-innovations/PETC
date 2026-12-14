@@ -5,6 +5,15 @@ from subprocess import CompletedProcess
 from petc.submissions import workstation
 
 
+def test_mq550_readings_receive_one_persisted_gas_verdict():
+    from petc.analyzer.base import FuelType
+    from petc.api.server import _evaluated_pass_fail
+
+    assert _evaluated_pass_fail(FuelType.GAS, {"co_pct": 0.77, "hc_ppm": 293}, None) is True
+    assert _evaluated_pass_fail(FuelType.GAS, {"co_pct": 3.6, "hc_ppm": 293}, None) is False
+    assert _evaluated_pass_fail(FuelType.GAS, {"co_pct": 0.77, "hc_ppm": 293}, False) is False
+
+
 def test_reads_physical_system_disk_serial(monkeypatch):
     monkeypatch.setattr(workstation.sys, "platform", "win32")
     monkeypatch.setenv("SystemDrive", "D:")
@@ -20,6 +29,9 @@ def test_reads_physical_system_disk_serial(monkeypatch):
     assert command[0] == "powershell.exe"
     assert "Get-Partition -DriveLetter D" in command[-1]
     assert "Get-Disk" in command[-1]
+    assert "Get-PhysicalDisk" in command[-1]
+    assert "Win32_LogicalDiskToPartition" in command[-1]
+    assert "Win32_DiskDriveToDiskPartition" in command[-1]
     assert kwargs["timeout"] == 10
 
 

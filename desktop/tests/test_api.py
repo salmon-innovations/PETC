@@ -98,6 +98,8 @@ def test_reconfiguration_requires_manager_but_initial_commissioning_does_not(cli
     monkeypatch.setenv("PETC_CONFIG_PATH", str(tmp_path / "missing.properties"))
     headers = {"X-PETC-Commissioning-Token": "capability"}
     body = {"cloud_url": "http://cloud.test", "cloud_key": "issued-key", "expected_center": "CENTER-1", "expected_lane": "1"}
+    assert client.get("/commissioning/access").status_code == 403
+    assert client.get("/commissioning/access", headers=headers).status_code == 204
     # It reaches live validation (503), rather than an authorization denial.
     assert client.post("/commissioning/validate", json=body, headers=headers).status_code == 503
     config_path = tmp_path / "configured.properties"
@@ -105,11 +107,18 @@ def test_reconfiguration_requires_manager_but_initial_commissioning_does_not(cli
     monkeypatch.setenv("PETC_CONFIG_PATH", str(config_path))
     from petc.submissions import reconciler
     monkeypatch.setattr(reconciler, "get_cached_lane_status", lambda: {"center_id": "CENTER-1", "lane_number": 1, "active": True, "identity_conflict": False})
+    expired_headers = {**headers, "Authorization": "Bearer expired-token"}
+    assert client.get("/commissioning/access", headers=expired_headers).status_code == 401
+    assert client.post("/commissioning/validate", json=body, headers=expired_headers).status_code == 401
     server._local_sessions["operator-token"] = "operator"
-    denied = client.post("/commissioning/validate", json=body, headers={**headers, "Authorization": "Bearer operator-token"})
+    operator_headers = {**headers, "Authorization": "Bearer operator-token"}
+    assert client.get("/commissioning/access", headers=operator_headers).status_code == 403
+    denied = client.post("/commissioning/validate", json=body, headers=operator_headers)
     assert denied.status_code == 403
     server._local_sessions["manager-token"] = "manager"
-    allowed = client.post("/commissioning/validate", json=body, headers={**headers, "Authorization": "Bearer manager-token"})
+    manager_headers = {**headers, "Authorization": "Bearer manager-token"}
+    assert client.get("/commissioning/access", headers=manager_headers).status_code == 204
+    allowed = client.post("/commissioning/validate", json=body, headers=manager_headers)
     assert allowed.status_code == 503
 
 
@@ -213,7 +222,7 @@ def test_machine_capture_accepts_zero_gas_values_without_rpm():
     })
 
 
-def test_gas_submission_still_requires_positive_rpm():
+def test_gas_submission_accepts_zero_or_missing_rpm():
     readings = {
         "co_pct": 0.0,
         "hc_ppm": 44.0,
@@ -222,15 +231,17 @@ def test_gas_submission_still_requires_positive_rpm():
         "lambda_value": 2.0,
         "rpm": None,
     }
-    with pytest.raises(HTTPException, match="reading rpm is required"):
-        _validate_readings_for_do("GAS", readings)
+    _validate_readings_for_do("GAS", readings)
 
     readings["rpm"] = 0
-    with pytest.raises(HTTPException, match="reading rpm must be greater than zero"):
-        _validate_readings_for_do("GAS", readings)
+    _validate_readings_for_do("GAS", readings)
 
     readings["rpm"] = 900
     _validate_readings_for_do("GAS", readings)
+
+    readings["rpm"] = -1
+    with pytest.raises(HTTPException, match="reading rpm must be zero or greater"):
+        _validate_readings_for_do("GAS", readings)
 
 
 def test_missing_diesel_readings_record_zero_for_upload():
@@ -494,7 +505,9 @@ def test_upload_submit_accepts_full_wizard_payload(client, fuel_type, plate_numb
         "owner": lookup["owner"],
         "engineFlags": {"turbo": "NON_TURBO", "aspiration": "N_ASPIRATED", "condition": "CONVENTIONAL"},
         "readings": detail["readings"],
-        "verdict": {"pass": True, "label": "PASS", "reasons": []},
+        # The renderer's verdict is deliberately wrong; the upload must use
+        # the captured test verdict instead of trusting browser state.
+        "verdict": {"pass": False, "label": "FAIL", "reasons": ["forged"]},
         "technician": {
             "technicianName": "Mock PETC Operator",
             "tesdaCertNo": "TESDA-MOCK-001",
@@ -527,13 +540,25 @@ def test_upload_submit_accepts_full_wizard_payload(client, fuel_type, plate_numb
             }
 
 
-def test_cloud_upload_waits_for_acceptance_and_makes_cec_available(client, monkeypatch):
+@pytest.mark.parametrize("profile", ["dev", "production"])
+def test_cloud_upload_waits_for_acceptance_and_makes_cec_available(client, monkeypatch, tmp_path, profile):
     """The normal cloud path must preserve the preview-first operator flow."""
     from petc import cloud_client as cc
     from petc.api import server
     from petc.cloud_client import PresignResult, SubmissionCreated, SubmissionStatus
+    from petc.config import write_config
+    from petc.submissions import reconciler, workstation
     from petc.submissions.evidence import irds_evidence_path
-    from petc.submissions import workstation
+
+    center_id = "CENTER-1" if profile == "production" else "dev-center"
+    monkeypatch.delenv("PETC_CENTER_ID", raising=False)
+    lane = None
+    if profile == "production":
+        lane = {
+            "center_id": center_id, "center_name": "PETC Center", "lane_id": "lane-1",
+            "lane_number": 1, "active": True, "remaining": 1,
+        }
+    monkeypatch.setattr(reconciler, "get_cached_lane_status", lambda: lane)
 
     start = client.post(
         "/test/start",
@@ -554,7 +579,6 @@ def test_cloud_upload_waits_for_acceptance_and_makes_cec_available(client, monke
     assert len(client.get(f"/tests/{test_id}/photos").json()) == 1
     lookup = client.post("/api/v1/vehicle/lookup", json={"plate": "SYNC123"}).json()
     payload = {
-        "centerId": "dev-center",
         "centerName": "PETC Center",
         "testId": test_id,
         "hddserial": "FORGED-BY-RENDERER",
@@ -593,8 +617,11 @@ def test_cloud_upload_waits_for_acceptance_and_makes_cec_available(client, monke
             return None
 
         def create_submission(self, _center_id, _test_id, _payload):
+            assert _payload["centerId"] == center_id
             assert len(_payload["photos"]) == 1
             assert _payload["hddserial"] == "PETC-SYSTEM-DISK-001"
+            assert _payload["verdict"]["pass"] is True
+            assert _payload["verdict"]["label"] == "PASS"
             assert _payload["irdsEvidence"]["s3Key"].startswith("mock/")
             assert len(_payload["irdsEvidence"]["sha256"]) == 64
             return SubmissionCreated(submission_id="cloud-submission-1", state="PENDING")
@@ -614,6 +641,19 @@ def test_cloud_upload_waits_for_acceptance_and_makes_cec_available(client, monke
     monkeypatch.setattr(cc, "get_client", lambda: cloud)
     monkeypatch.setattr(workstation, "physical_system_drive_serial", lambda: "PETC-SYSTEM-DISK-001")
     monkeypatch.setattr(server, "_FOREGROUND_SUBMISSION_POLL_S", 0)
+
+    if profile == "production":
+        config_path = tmp_path / "petc.properties"
+        write_config(
+            cloud_url="https://cloud.test", cloud_key="issued-key", expected_center=center_id,
+            expected_lane=1, profile=profile, path=config_path,
+        )
+        monkeypatch.setenv("PETC_CONFIG_PATH", str(config_path))
+        monkeypatch.setenv("PETC_RUNTIME_PROFILE", profile)
+        wrong_center = {**payload, "centerId": "OTHER-CENTER"}
+        denied = client.post("/api/v1/upload/submit", json={"payload": wrong_center})
+        assert denied.status_code == 403
+        assert cloud.photo_types == []
 
     submitted = client.post("/api/v1/upload/submit", json={"payload": payload})
 

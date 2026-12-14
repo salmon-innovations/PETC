@@ -18,7 +18,7 @@ import pytest
 
 from petc.analyzer.ascii_gas import AsciiGasAnalyzer, _parse_kv_line
 from petc.analyzer.binary_diesel import BinaryDieselAnalyzer, _crc16_modbus
-from petc.analyzer.base import FuelType, GasReading, DieselReading
+from petc.analyzer.base import AnalyzerTimeoutError, FuelType, GasReading, DieselReading
 from petc.analyzer.koeng_gas import (
     CURRENT_ANALYSIS_REQUEST,
     MEASURE_REQUEST,
@@ -33,10 +33,12 @@ from petc.analyzer.koeng_diesel import (
 )
 from petc.analyzer.cartesykj_gas import (
     CURRENT_ANALYSIS_REQUEST as CARTESYKJ_CURRENT_ANALYSIS_REQUEST,
+    PUMP_OFF_COMMAND as CARTESYKJ_PUMP_OFF_COMMAND,
     CartesykjGasAnalyzer,
     measurement_checksum as cartesykj_checksum,
     parse_measurement_frame as parse_cartesykj_frame,
 )
+from petc.analyzer.serial_base import SerialAnalyzer
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -354,6 +356,217 @@ def test_cartesykj_command_flow_recovers_after_busy_byte():
     assert analyzer.poll_command() is None
 
 
+def test_cartesykj_last_measurement_frame_is_saved_when_machine_stops(monkeypatch):
+    analyzer = CartesykjGasAnalyzer(port="STUB", serial_no="MQ550-TEST-001")
+    token = "live-token"
+    analyzer._pending[token] = threading.Event()
+    analyzer._active_token = token
+    monkeypatch.setattr(analyzer, "_schedule_next_transaction", lambda *args: None)
+    analyzer.start_command()
+
+    first = analyzer.parse_frame(MQ550_CAPTURE)
+    assert first is not None
+    analyzer._deliver(first)
+    assert analyzer.live_result(token).reading.rpm == 0
+    assert analyzer._results[token].reading.rpm == 0
+
+    values = (252, 14, 618, 2, 0, 1800, 96)
+    updated_frame = b"\x06" + b"".join(value.to_bytes(2, "big") for value in values)
+    updated_frame += cartesykj_checksum(values).to_bytes(2, "big")
+    second = analyzer.parse_frame(updated_frame)
+    assert second is not None
+    analyzer._deliver(second)
+
+    assert analyzer.live_result(token).reading.rpm == 1800
+    assert analyzer._results[token].reading.rpm == 1800
+
+    values = (300, 17, 620, 3, 0, 2200, 98)
+    latest_frame = b"\x06" + b"".join(value.to_bytes(2, "big") for value in values)
+    latest_frame += cartesykj_checksum(values).to_bytes(2, "big")
+    latest = analyzer.parse_frame(latest_frame)
+    assert latest is not None
+    analyzer._deliver(latest)
+
+    assert analyzer.live_result(token).reading.rpm == 2200
+    assert analyzer._results[token].reading.rpm == 2200
+
+
+def test_cartesykj_saves_zero_rpm_live_frame_when_stopped(monkeypatch):
+    analyzer = CartesykjGasAnalyzer(port="STUB", serial_no="MQ550-TEST-001")
+    token = "zero-rpm-token"
+    analyzer._pending[token] = threading.Event()
+    analyzer._active_token = token
+    analyzer.start_command()
+    zero_rpm = analyzer.parse_frame(MQ550_CAPTURE)
+    assert zero_rpm is not None
+    monkeypatch.setattr(analyzer, "_schedule_next_transaction", lambda *args: None)
+    analyzer._deliver(zero_rpm)
+    stops = []
+    monkeypatch.setattr(analyzer, "stop_acquisition", lambda: stops.append(True))
+
+    assert analyzer.read_result(token) is zero_rpm
+
+    assert stops == [True]
+
+
+def test_cartesykj_live_delivery_keeps_the_com_connection_open(monkeypatch):
+    analyzer = CartesykjGasAnalyzer(port="STUB")
+    token = "live-token"
+    analyzer._pending[token] = threading.Event()
+    analyzer._active_token = token
+    monkeypatch.setattr(analyzer, "_schedule_next_transaction", lambda *args: None)
+    analyzer.start_command()
+    disconnect_calls = []
+    monkeypatch.setattr(analyzer, "disconnect", lambda: disconnect_calls.append(True))
+
+    result = analyzer.parse_frame(MQ550_CAPTURE)
+    assert result is not None
+    analyzer._deliver(result)
+
+    assert analyzer.live_result(token) is result
+    assert disconnect_calls == []
+
+
+def test_cartesykj_abort_stops_live_reading_without_disconnecting(monkeypatch):
+    analyzer = CartesykjGasAnalyzer(port="STUB")
+    token = "stop-token"
+    analyzer._pending[token] = threading.Event()
+    analyzer._test_active = True
+    disconnect_calls = []
+    monkeypatch.setattr(analyzer, "disconnect", lambda: disconnect_calls.append(True))
+
+    analyzer.abort_test(token)
+
+    assert token not in analyzer._pending
+    assert not analyzer._test_active
+    assert disconnect_calls == []
+
+
+def test_cartesykj_read_result_returns_a_captured_frame_after_connection_loss():
+    analyzer = CartesykjGasAnalyzer(port="STUB")
+    token = "captured-token"
+    analyzer.start_command()
+    result = analyzer.parse_frame(MQ550_CAPTURE)
+    assert result is not None
+    analyzer._pending[token] = threading.Event()
+    analyzer._results[token] = result
+
+    assert analyzer.read_result(token) is result
+    assert token not in analyzer._pending
+
+
+def test_cartesykj_read_result_sends_pump_off_on_fresh_connection(monkeypatch):
+    class _FakeSerial:
+        is_open = True
+
+        def __init__(self):
+            self.writes = []
+            self.input_resets = 0
+            self.flushes = 0
+
+        def write(self, value):
+            self.writes.append(value)
+
+        def reset_input_buffer(self):
+            self.input_resets += 1
+
+        def flush(self):
+            self.flushes += 1
+
+    analyzer = CartesykjGasAnalyzer(port="STUB", serial_no="MQ550-TEST-001")
+    fake = _FakeSerial()
+    analyzer._serial = fake
+    connection_events = []
+    monkeypatch.setattr(SerialAnalyzer, "disconnect", lambda self: connection_events.append("disconnect"))
+    monkeypatch.setattr(SerialAnalyzer, "connect", lambda self: connection_events.append("connect"))
+    monkeypatch.setattr(
+        "petc.analyzer.cartesykj_gas.time.sleep",
+        lambda delay: connection_events.append(("sleep", delay)),
+    )
+
+    token = "stop-capture-token"
+    analyzer.start_command()
+    captured = analyzer.parse_frame(MQ550_CAPTURE)
+    assert captured is not None
+    analyzer._pending[token] = threading.Event()
+    analyzer._results[token] = captured
+
+    returned = analyzer.read_result(token)
+
+    assert returned is captured
+    assert token not in analyzer._pending
+    assert not analyzer._test_active
+    assert connection_events == ["disconnect", ("sleep", 0.25), "connect"]
+    assert fake.input_resets == 1
+    assert fake.writes == [CARTESYKJ_PUMP_OFF_COMMAND]
+    assert fake.flushes == 1
+
+
+def test_cartesykj_pump_off_reopens_com_port_when_live_polling_is_between_connections(monkeypatch):
+    class _FakeSerial:
+        is_open = True
+
+        def __init__(self):
+            self.writes = []
+
+        def write(self, value):
+            self.writes.append(value)
+
+        def reset_input_buffer(self):
+            pass
+
+        def flush(self):
+            pass
+
+    analyzer = CartesykjGasAnalyzer(port="STUB")
+    fake = _FakeSerial()
+    events = []
+    monkeypatch.setattr(SerialAnalyzer, "disconnect", lambda self: events.append("disconnect"))
+
+    def reconnect(self):
+        events.append("connect")
+        self._serial = fake
+
+    monkeypatch.setattr(SerialAnalyzer, "connect", reconnect)
+    monkeypatch.setattr("petc.analyzer.cartesykj_gas.time.sleep", lambda _delay: None)
+
+    assert analyzer.is_connected is False
+    assert analyzer.stop_acquisition() is True
+    assert events == ["disconnect", "connect"]
+    assert fake.writes == [CARTESYKJ_PUMP_OFF_COMMAND]
+
+
+def test_cartesykj_read_result_still_returns_capture_when_pump_off_fails(monkeypatch):
+    class _FailingSerial:
+        is_open = True
+
+        def reset_input_buffer(self):
+            pass
+
+        def write(self, value):
+            raise OSError("COM port disconnected")
+
+        def flush(self):
+            pass
+
+    analyzer = CartesykjGasAnalyzer(port="STUB")
+    analyzer._serial = _FailingSerial()
+    monkeypatch.setattr(SerialAnalyzer, "disconnect", lambda self: None)
+    monkeypatch.setattr(SerialAnalyzer, "connect", lambda self: None)
+    monkeypatch.setattr("petc.analyzer.cartesykj_gas.time.sleep", lambda delay: None)
+
+    token = "captured-token"
+    analyzer.start_command()
+    captured = analyzer.parse_frame(MQ550_CAPTURE)
+    assert captured is not None
+    analyzer._pending[token] = threading.Event()
+    analyzer._results[token] = captured
+
+    assert analyzer.read_result(token) is captured
+    assert token not in analyzer._pending
+    assert not analyzer._test_active
+
+
 def test_cartesykj_reopens_port_and_sends_one_request_per_test(monkeypatch):
     class _FakeSerial:
         is_open = True
@@ -368,12 +581,15 @@ def test_cartesykj_reopens_port_and_sends_one_request_per_test(monkeypatch):
         def reset_input_buffer(self):
             self.input_resets += 1
 
+        def flush(self):
+            pass
+
     analyzer = CartesykjGasAnalyzer(port="STUB", serial_no="MQ550-TEST-001")
     fake = _FakeSerial()
     analyzer._serial = fake
     connection_events = []
-    monkeypatch.setattr(analyzer, "disconnect", lambda: connection_events.append("disconnect"))
-    monkeypatch.setattr(analyzer, "connect", lambda: connection_events.append("connect"))
+    monkeypatch.setattr(SerialAnalyzer, "disconnect", lambda self: connection_events.append("disconnect"))
+    monkeypatch.setattr(SerialAnalyzer, "connect", lambda self: connection_events.append("connect"))
     monkeypatch.setattr(
         "petc.analyzer.cartesykj_gas.time.sleep",
         lambda delay: connection_events.append(("sleep", delay)),
@@ -386,6 +602,68 @@ def test_cartesykj_reopens_port_and_sends_one_request_per_test(monkeypatch):
     assert fake.writes == [CARTESYKJ_CURRENT_ANALYSIS_REQUEST]
     assert token in analyzer._pending
     assert analyzer.poll_command() is None
+    analyzer.stop_acquisition()
+
+
+def test_cartesykj_retries_a_missing_response_on_fresh_connections(monkeypatch):
+    class _FakeSerial:
+        is_open = True
+
+        def __init__(self):
+            self.writes = []
+            self.input_resets = 0
+
+        def write(self, value):
+            self.writes.append(value)
+
+        def reset_input_buffer(self):
+            self.input_resets += 1
+
+        def flush(self):
+            pass
+
+    analyzer = CartesykjGasAnalyzer(port="STUB")
+    fake = _FakeSerial()
+    analyzer._serial = fake
+    connection_events = []
+    monkeypatch.setattr(SerialAnalyzer, "disconnect", lambda self: connection_events.append("disconnect"))
+    monkeypatch.setattr(SerialAnalyzer, "connect", lambda self: connection_events.append("connect"))
+    monkeypatch.setattr(
+        "petc.analyzer.cartesykj_gas.time.sleep",
+        lambda delay: connection_events.append(("sleep", delay)),
+    )
+    monkeypatch.setattr(analyzer, "_arm_response_timeout", lambda *args: None)
+
+    token = analyzer.start_test(FuelType.GAS)
+    generation = analyzer._transaction_generation
+    analyzer._record_transaction_failure(token, generation)
+
+    assert connection_events == [
+        "disconnect", ("sleep", 0.25), "connect",
+        "disconnect", ("sleep", 0.25), "connect",
+    ]
+    assert fake.writes == [CARTESYKJ_CURRENT_ANALYSIS_REQUEST, CARTESYKJ_CURRENT_ANALYSIS_REQUEST]
+    assert analyzer._consecutive_failures == 1
+    analyzer.stop_acquisition()
+
+
+def test_cartesykj_fails_the_live_session_after_three_missing_responses(monkeypatch):
+    analyzer = CartesykjGasAnalyzer(port="STUB")
+    token = "failed-token"
+    analyzer._pending[token] = threading.Event()
+    analyzer._active_token = token
+    analyzer._test_active = True
+    analyzer._transaction_generation = 7
+    monkeypatch.setattr(analyzer, "_start_transaction", lambda *args, **kwargs: None)
+
+    for _ in range(3):
+        analyzer._test_active = True
+        analyzer._active_token = token
+        analyzer._record_transaction_failure(token, 7)
+
+    assert analyzer.acquisition_error(token) is not None
+    assert analyzer.live_result(token) is None
+    assert token not in analyzer._pending
 
 
 def test_cartesykj_accepts_valid_all_zero_measurement():

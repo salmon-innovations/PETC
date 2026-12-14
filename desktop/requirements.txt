@@ -9,13 +9,20 @@ passlib[bcrypt]==1.7.4
 python-jose[cryptography]==3.3.0
 python-multipart==0.0.12
 reportlab==4.2.5
+# Windows does not ship the IANA zoneinfo database.  The frozen sidecar needs
+# this package to resolve the Asia/Manila business timezone at startup.
+tzdata>=2024.2; sys_platform == 'win32'
 
 # Build / packaging
 pyinstaller==6.10.0
 
 # Optional hardware drivers
 # python-escpos==3.1        # ESC/POS thermal printer
-# opencv-python==4.10.0.84  # USB camera capture
+# Keep these explicit: the frozen Windows sidecar needs both packages for
+# OpenCV camera discovery and capture.  Newer undeclared combinations can
+# bundle cv2 without a usable NumPy runtime.
+numpy==1.26.4
+opencv-python==4.10.0.84    # USB camera capture
 
 # Windows-only (install manually on target)
 # pywin32==306

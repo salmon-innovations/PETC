@@ -1,25 +1,46 @@
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "react-router-dom";
-import { Navigate } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { isAxiosError } from "axios";
+import { Link, Navigate, useNavigate } from "react-router-dom";
 import { sidecarClient, sidecarErrorMessage, type CommissioningValidation } from "../../api/sidecarClient";
-import { useQuery } from "@tanstack/react-query";
 import { useAuthStore } from "../../store/authStore";
+
+const commissioningLogin = "/login?commissioning=1";
 
 /** Shared first-run and administrator re-commissioning wizard. */
 export default function CommissioningPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
-  const { data: status } = useQuery({ queryKey: ["sidecar-status"], queryFn: sidecarClient.getStatus });
+  const { data: status, isPending: statusPending } = useQuery({
+    queryKey: ["sidecar-status"], queryFn: sidecarClient.getStatus,
+  });
+  const commissioned = Boolean(status?.configured && !status.commissioningRequired);
+  const access = useQuery({
+    queryKey: ["commissioning-access", user?.id],
+    queryFn: sidecarClient.checkCommissioningAccess,
+    enabled: commissioned && Boolean(user),
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
   const [form, setForm] = useState({ cloudUrl: "", cloudKey: "", expectedCenter: "", expectedLane: "" });
   const [resolved, setResolved] = useState<CommissioningValidation | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const handleError = (err: unknown) => {
+    if (sessionExpired(err)) {
+      navigate(commissioningLogin, { replace: true });
+      return;
+    }
+    setError(sidecarErrorMessage(err));
+  };
+
   const validate = useMutation({
     mutationFn: () => sidecarClient.validateCommissioning(form),
     onSuccess: (value) => { setResolved(value); setError(null); },
-    onError: (err) => { setResolved(null); setError(sidecarErrorMessage(err)); },
+    onError: (err) => { setResolved(null); handleError(err); },
   });
   const save = useMutation({
     mutationFn: () => sidecarClient.saveCommissioning(form),
@@ -27,7 +48,7 @@ export default function CommissioningPage() {
       await queryClient.invalidateQueries({ queryKey: ["sidecar-status"] });
       navigate("/test", { replace: true });
     },
-    onError: (err) => setError(sidecarErrorMessage(err)),
+    onError: handleError,
   });
 
   const change = (name: keyof typeof form, value: string) => {
@@ -38,9 +59,28 @@ export default function CommissioningPage() {
   // An unconfigured installation must be commissionable before an operator
   // can sign in. Once configured, this becomes an administrator task reached
   // from Settings; the sidecar also requires its Electron-only capability.
-  if (status?.configured && !status.commissioningRequired && !user) return <Navigate to="/login" replace />;
-  if (status?.configured && !status.commissioningRequired && user && !["manager", "tenant_admin"].includes(user.role)) {
-    return <div className="min-h-screen grid place-items-center text-sm text-gray-700">Cloud reconfiguration requires a PETC manager or tenant administrator.</div>;
+  if (commissioned && (!user || sessionExpired(access.error))) {
+    return <Navigate to={commissioningLogin} replace />;
+  }
+  if (statusPending || (commissioned && (access.isPending || access.isFetching))) {
+    return <div className="min-h-screen grid place-items-center text-sm text-gray-700">Checking commissioning access…</div>;
+  }
+  if (commissioned && access.isError) {
+    return (
+      <div className="min-h-screen grid place-items-center p-6">
+        <section className="space-y-3 text-center text-sm text-gray-700">
+          <p>{sidecarErrorMessage(access.error)}</p>
+          <div className="flex justify-center gap-4">
+            <Link className="font-medium text-blue-700 underline" to="/settings" replace>
+              Back to Settings
+            </Link>
+            <Link className="font-medium text-blue-700 underline" to={commissioningLogin} replace>
+              Sign in again
+            </Link>
+          </div>
+        </section>
+      </div>
+    );
   }
 
   return (
@@ -92,6 +132,10 @@ export default function CommissioningPage() {
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return <label className="block text-sm font-medium text-gray-700 space-y-1"><span>{label}</span>{children}</label>;
+}
+
+function sessionExpired(error: unknown) {
+  return isAxiosError(error) && error.response?.status === 401;
 }
 
 function pesos(centavos: number | null | undefined) {

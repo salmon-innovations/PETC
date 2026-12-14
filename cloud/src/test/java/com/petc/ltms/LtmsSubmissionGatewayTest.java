@@ -2,6 +2,7 @@ package com.petc.ltms;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.petc.ltms.config.LtmsCenterConfigRepository;
+import com.petc.ltms.config.CenterLtmsAccreditationRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -17,6 +18,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 
 class LtmsSubmissionGatewayTest {
@@ -25,6 +27,7 @@ class LtmsSubmissionGatewayTest {
     private LtmsTokenManager tokens;
     private LtmsCecNumberAllocator cecNumbers;
     private LtmsV2Client client;
+    private CenterLtmsAccreditationRepository accreditations;
     private LtmsSubmissionGateway gateway;
 
     @BeforeEach
@@ -33,7 +36,9 @@ class LtmsSubmissionGatewayTest {
         tokens = mock(LtmsTokenManager.class);
         cecNumbers = mock(LtmsCecNumberAllocator.class);
         client = mock(LtmsV2Client.class);
-        gateway = new LtmsSubmissionGateway(configs, resolver(), tokens, cecNumbers, client, mapper);
+        accreditations = mock(CenterLtmsAccreditationRepository.class);
+        gateway = new LtmsSubmissionGateway(configs, resolver(), tokens, cecNumbers,
+                new CenterLtmsAccreditationResolver(accreditations, mapper), client, mapper);
 
         var config = new LtmsCenterConfigRepository.LtmsCenterConfig(
                 "tenant-1", "center-1", "ltms-user", "PE-24-12345", "3012",
@@ -45,6 +50,10 @@ class LtmsSubmissionGatewayTest {
                 .thenReturn(new LtmsCecNumberAllocator.Allocation("2026030120000042", "000042"));
         when(tokens.getOrAcquire(any())).thenReturn(token("first-token"));
         when(tokens.refreshOnce(any())).thenReturn(token("refreshed-token"));
+        when(accreditations.find("tenant-1")).thenReturn(Optional.of(
+                new CenterLtmsAccreditationRepository.Accreditation("tenant-1", "TESDA-1",
+                        java.time.LocalDate.now().plusDays(30), java.time.LocalDate.now().plusDays(30),
+                        java.time.LocalDate.now().plusDays(30), 0, OffsetDateTime.now())));
     }
 
     @Test
@@ -68,6 +77,7 @@ class LtmsSubmissionGatewayTest {
         assertThat(request.getValue().payload().at("/vehicle/mv_file_number").asText()).isEqualTo("020400002073574");
         assertThat(request.getValue().payload().at("/vehicle/classification").asText()).isEqualTo("PRIVATE");
         assertThat(request.getValue().payload().at("/inspection/nox").isNull()).isTrue();
+        assertThat(request.getValue().payload().at("/accreditation/tesda_accr_no").asText()).isEqualTo("TESDA-1");
     }
 
     @Test
@@ -86,6 +96,19 @@ class LtmsSubmissionGatewayTest {
         verify(tokens).refreshOnce(any());
         verify(client, times(2)).upload(any(), any());
         verify(cecNumbers).allocateForSubmission("submission-1", "tenant-1", "3012");
+    }
+
+    @Test
+    void blocksBeforeCecAllocationWhenAccreditationIsMissing() {
+        when(accreditations.find("tenant-1")).thenReturn(Optional.empty());
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                gateway.upload("submission-1", "tenant-1", "center-1", canonicalPayload()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Accreditation is not configured");
+
+        verify(cecNumbers, never()).allocateForSubmission(any(), any(), any());
+        verify(client, never()).upload(any(), any());
     }
 
     private LtmsCredentialsResolver resolver() {

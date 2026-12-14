@@ -63,7 +63,12 @@ export default function LoginPage() {
     try {
       await login(values.email, values.password);
       triggerAlert.success("Login Successful", `Signed in successfully as ${values.email}`);
-      navigate(new URLSearchParams(location.search).get("diagnostics") === "1" ? "/settings" : "/test");
+      const params = new URLSearchParams(location.search);
+      if (params.get("commissioning") === "1") {
+        navigate("/commissioning", { replace: true });
+      } else {
+        navigate(params.get("diagnostics") === "1" ? "/settings" : "/test");
+      }
     } catch (err: any) {
       const message =
         err?.response?.data?.detail ??

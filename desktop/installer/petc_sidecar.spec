@@ -11,6 +11,10 @@ block_cipher = None
 # SPECPATH is the desktop/installer directory because this spec lives there.
 desktop_dir = Path(SPECPATH).resolve().parent
 sidecar_dir = desktop_dir / 'sidecar'
+# A shared virtual environment can retain another PETC checkout on
+# ``sys.path``.  Put this build's sidecar first so PyInstaller never freezes
+# stale modules from a neighbouring workspace.
+sys.path.insert(0, str(sidecar_dir))
 
 a = Analysis(
     [str(sidecar_dir / 'launcher.py')],
@@ -40,6 +44,8 @@ a = Analysis(
         'alembic',
         'alembic.runtime.migration',
         'alembic.operations',
+        # NumPy 2.3+ imports this module from native code during initialization.
+        'numpy._core._exceptions',
     ],
     hookspath=[],
     hooksconfig={},
