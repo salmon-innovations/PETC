@@ -109,6 +109,8 @@ python -m venv .venv
 
 The mock workflow is the most important development path right now. It lets you test the full desktop capture and LTMS upload wizard without real hardware or registry credentials.
 
+Vehicle registry lookup is disabled by default. Enter vehicle and owner details manually in the LTMS upload wizard. To test lookup with mock registry data, set `VITE_VEHICLE_REGISTRY_LOOKUP_ENABLED=true` when starting or building the renderer.
+
 Start the mock sidecar:
 
 ```bash

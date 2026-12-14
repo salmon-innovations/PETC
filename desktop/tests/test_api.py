@@ -222,7 +222,7 @@ def test_machine_capture_accepts_zero_gas_values_without_rpm():
     })
 
 
-def test_gas_submission_still_requires_positive_rpm():
+def test_gas_submission_accepts_zero_or_missing_rpm():
     readings = {
         "co_pct": 0.0,
         "hc_ppm": 44.0,
@@ -231,15 +231,17 @@ def test_gas_submission_still_requires_positive_rpm():
         "lambda_value": 2.0,
         "rpm": None,
     }
-    with pytest.raises(HTTPException, match="reading rpm is required"):
-        _validate_readings_for_do("GAS", readings)
+    _validate_readings_for_do("GAS", readings)
 
     readings["rpm"] = 0
-    with pytest.raises(HTTPException, match="reading rpm must be greater than zero"):
-        _validate_readings_for_do("GAS", readings)
+    _validate_readings_for_do("GAS", readings)
 
     readings["rpm"] = 900
     _validate_readings_for_do("GAS", readings)
+
+    readings["rpm"] = -1
+    with pytest.raises(HTTPException, match="reading rpm must be zero or greater"):
+        _validate_readings_for_do("GAS", readings)
 
 
 def test_missing_diesel_readings_record_zero_for_upload():
@@ -503,7 +505,9 @@ def test_upload_submit_accepts_full_wizard_payload(client, fuel_type, plate_numb
         "owner": lookup["owner"],
         "engineFlags": {"turbo": "NON_TURBO", "aspiration": "N_ASPIRATED", "condition": "CONVENTIONAL"},
         "readings": detail["readings"],
-        "verdict": {"pass": True, "label": "PASS", "reasons": []},
+        # The renderer's verdict is deliberately wrong; the upload must use
+        # the captured test verdict instead of trusting browser state.
+        "verdict": {"pass": False, "label": "FAIL", "reasons": ["forged"]},
         "technician": {
             "technicianName": "Mock PETC Operator",
             "tesdaCertNo": "TESDA-MOCK-001",
@@ -616,6 +620,8 @@ def test_cloud_upload_waits_for_acceptance_and_makes_cec_available(client, monke
             assert _payload["centerId"] == center_id
             assert len(_payload["photos"]) == 1
             assert _payload["hddserial"] == "PETC-SYSTEM-DISK-001"
+            assert _payload["verdict"]["pass"] is True
+            assert _payload["verdict"]["label"] == "PASS"
             assert _payload["irdsEvidence"]["s3Key"].startswith("mock/")
             assert len(_payload["irdsEvidence"]["sha256"]) == 64
             return SubmissionCreated(submission_id="cloud-submission-1", state="PENDING")

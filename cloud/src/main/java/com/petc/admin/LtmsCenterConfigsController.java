@@ -4,6 +4,8 @@ import com.petc.auth.JwtAuthFilter;
 import com.petc.ltms.config.LtmsCenterConfigRepository;
 import com.petc.ltms.config.LtmsCenterConfigService;
 import com.petc.ltms.config.LtmsOnboardingService;
+import com.petc.ltms.config.CenterLtmsAccreditationRepository;
+import com.petc.audit.AuditService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -16,6 +18,8 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.OffsetDateTime;
+import java.time.LocalDate;
+import java.util.Map;
 
 /**
  * Super-admin-only LTMS provisioning.  Password secret references are write
@@ -28,10 +32,15 @@ public class LtmsCenterConfigsController {
 
     private final LtmsCenterConfigService service;
     private final LtmsOnboardingService onboarding;
+    private final CenterLtmsAccreditationRepository accreditations;
+    private final AuditService audit;
 
-    public LtmsCenterConfigsController(LtmsCenterConfigService service, LtmsOnboardingService onboarding) {
+    public LtmsCenterConfigsController(LtmsCenterConfigService service, LtmsOnboardingService onboarding,
+                                       CenterLtmsAccreditationRepository accreditations, AuditService audit) {
         this.service = service;
         this.onboarding = onboarding;
+        this.accreditations = accreditations;
+        this.audit = audit;
     }
 
     @GetMapping("/{tenantId}")
@@ -39,6 +48,32 @@ public class LtmsCenterConfigsController {
         return service.find(tenantId)
                 .map(config -> ResponseEntity.ok(response(config)))
                 .orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    @GetMapping("/{tenantId}/accreditation")
+    public ResponseEntity<AccreditationResponse> getAccreditation(@PathVariable String tenantId) {
+        return accreditations.find(requireTenantId(tenantId)).map(value -> ResponseEntity.ok(accreditationResponse(value)))
+                .orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    @PutMapping("/{tenantId}/accreditation")
+    public AccreditationResponse saveAccreditation(
+            @PathVariable String tenantId, @Valid @RequestBody AccreditationRequest request,
+            @AuthenticationPrincipal JwtAuthFilter.PetcUserPrincipal principal
+    ) {
+        tenantId = requireTenantId(tenantId);
+        var actor = actor(principal);
+        service.find(tenantId); // validates that the target center exists
+        var saved = accreditations.save(tenantId, new CenterLtmsAccreditationRepository.Draft(
+                request.tesdaAccrNo().trim(), request.tesdaExpDate(), request.petcAccrExp(), request.petcAuthExp()),
+                request.revision(), actor.id()).orElseThrow(() ->
+                new org.springframework.web.server.ResponseStatusException(HttpStatus.CONFLICT,
+                        "Accreditation was changed by another administrator; reload and try again"));
+        audit.recordSuperAdmin(actor.id(), actor.label(), tenantId, "LTMS_ACCREDITATION_UPDATED",
+                "center_ltms_accreditation", tenantId, Map.of("changedFields",
+                java.util.List.of("tesdaAccrNo", "tesdaExpDate", "petcAccrExp", "petcAuthExp"),
+                "revision", saved.revision()));
+        return accreditationResponse(saved);
     }
 
     @PutMapping("/{tenantId}")
@@ -88,6 +123,18 @@ public class LtmsCenterConfigsController {
         return new LtmsCenterConfigService.AdminActor(principal.userId(), principal.email());
     }
 
+    private static String requireTenantId(String tenantId) {
+        try { return java.util.UUID.fromString(tenantId).toString(); }
+        catch (IllegalArgumentException exception) {
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST, "Malformed tenantId");
+        }
+    }
+
+    private static AccreditationResponse accreditationResponse(CenterLtmsAccreditationRepository.Accreditation value) {
+        return new AccreditationResponse(value.tesdaAccrNo(), value.tesdaExpDate(), value.petcAccrExp(),
+                value.petcAuthExp(), value.revision(), value.updatedAt());
+    }
+
     private static LtmsCenterConfigResponse response(LtmsCenterConfigRepository.LtmsCenterConfig config) {
         return new LtmsCenterConfigResponse(
                 config.tenantId(), config.centerId(), config.ltmsUsername(), config.ltmsBusinessId(),
@@ -111,6 +158,16 @@ public class LtmsCenterConfigsController {
             @Pattern(regexp = "^[A-Za-z0-9/_+=.@:-]+$", message = "Invalid secret reference")
             String passwordSecretReference
     ) {}
+
+    public record AccreditationRequest(
+            @NotBlank @Size(max = 256) String tesdaAccrNo,
+            @NotNull LocalDate tesdaExpDate, @NotNull LocalDate petcAccrExp,
+            @NotNull LocalDate petcAuthExp, @jakarta.validation.constraints.Min(0) int revision
+    ) {}
+
+    public record AccreditationResponse(String tesdaAccrNo, LocalDate tesdaExpDate,
+                                        LocalDate petcAccrExp, LocalDate petcAuthExp,
+                                        int revision, OffsetDateTime updatedAt) {}
 
     /** Secret references and all password/JWT material are intentionally omitted. */
     public record LtmsCenterConfigResponse(

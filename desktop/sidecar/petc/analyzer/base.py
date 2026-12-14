@@ -77,6 +77,19 @@ class Analyzer(abc.ABC):
         """Return the latest available result without consuming the session."""
         return None
 
+    def acquisition_error(self, session_token: str) -> Optional[str]:
+        """Return a terminal live-acquisition error for a session, if any."""
+        return None
+
+    def stop_acquisition(self) -> bool | None:
+        """Stop the active test cycle while preserving the device connection.
+
+        Settings changes and application shutdown use ``disconnect()``. The
+        operator's Stop Machine action uses this hook so the next vehicle can
+        start without manually reconnecting the configured analyzer.
+        """
+        return None
+
     @property
     @abc.abstractmethod
     def is_connected(self) -> bool:

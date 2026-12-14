@@ -21,10 +21,26 @@ def physical_system_drive_serial() -> str | None:
         logger.warning("Cannot identify the Windows system drive")
         return None
 
+    # Get-Disk is preferred because it follows the system partition directly.
+    # Some Windows storage drivers expose the system disk only through CIM,
+    # however.  The association fallback still resolves the physical disk that
+    # owns the system volume; it never substitutes a volume serial or a made-up
+    # workstation value.
     command = (
-        f"$disk = Get-Partition -DriveLetter {drive_letter} -ErrorAction Stop | "
-        "Get-Disk -ErrorAction Stop; "
-        "if ($disk.Count -ne 1 -or [string]::IsNullOrWhiteSpace($disk.SerialNumber)) "
+        f"$partition = Get-Partition -DriveLetter {drive_letter} -ErrorAction Stop; "
+        "$disk = Get-Disk -Number $partition.DiskNumber -ErrorAction SilentlyContinue; "
+        "if ($null -eq $disk -or [string]::IsNullOrWhiteSpace($disk.SerialNumber)) { "
+        f"$logical = Get-CimInstance Win32_LogicalDisk -Filter \"DeviceID='{drive_letter}:'\" -ErrorAction Stop; "
+        "$partition = $logical | Get-CimAssociatedInstance -Association Win32_LogicalDiskToPartition -ErrorAction Stop; "
+        "$disk = $partition | Get-CimAssociatedInstance -Association Win32_DiskDriveToDiskPartition -ErrorAction Stop }; "
+        # DETCIT compatibility: storage spaces may expose a serial through
+        # Get-PhysicalDisk even when Get-Disk/CIM does not. It is safe only
+        # when Windows reports one physical disk, which must own the system
+        # volume; never choose an arbitrary first disk on multi-disk machines.
+        "if (@($disk).Count -ne 1 -or [string]::IsNullOrWhiteSpace($disk.SerialNumber)) { "
+        "$physical = @(Get-PhysicalDisk -ErrorAction SilentlyContinue | Where-Object { -not [string]::IsNullOrWhiteSpace($_.SerialNumber) }); "
+        "if ($physical.Count -eq 1) { $disk = $physical[0] } }; "
+        "if (@($disk).Count -ne 1 -or [string]::IsNullOrWhiteSpace($disk.SerialNumber)) "
         "{ exit 2 }; $disk.SerialNumber.Trim()"
     )
     try:
