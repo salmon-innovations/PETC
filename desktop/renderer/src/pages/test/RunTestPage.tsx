@@ -187,6 +187,8 @@ export default function RunTestPage() {
         plateNumber: values.plateNumber,
         fuelType: values.fuelType,
         inspectionPurpose: values.inspectionPurpose,
+        vehicleType: vehicle?.vehicleType,
+        yearModel: vehicle?.yearModel ?? vehicle?.year,
       });
       activeToken.current = started.sessionToken;
       if (values.fuelType === "GAS") setGasSessionToken(started.sessionToken);

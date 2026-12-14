@@ -406,6 +406,8 @@ export const sidecarClient = {
     plateNumber: string;
     fuelType: string;
     inspectionPurpose: InspectionPurpose;
+    vehicleType?: string;
+    yearModel?: number;
   }): Promise<StartTestResponse> {
     const c = await client();
     const { data } = await c.post("/test/start", {
@@ -414,6 +416,8 @@ export const sidecarClient = {
       fuel_type: params.fuelType,
       diesel_sequence: params.fuelType === "DIESEL",
       inspection_purpose: params.inspectionPurpose,
+      vehicle_type: params.vehicleType,
+      year_model: params.yearModel,
     });
     return {
       testId: data.test_id,

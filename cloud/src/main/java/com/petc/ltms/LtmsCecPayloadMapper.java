@@ -141,7 +141,12 @@ public final class LtmsCecPayloadMapper {
             putReading(target, "hc", readings, "hc_ppm");
             putReading(target, "co2", readings, "co2_pct");
             putReading(target, "o2", readings, "o2_pct");
-            putReading(target, "nox", readings, "no_ppm");
+            // MQ-550 reports NO, while LTMS expects NOx.  The conversion has
+            // not been approved; forwarding a machine NO value of zero as
+            // NOx=0 makes LTMS reject the whole GAS submission.  NOx is an
+            // optional LTMS field, so retain the measured local value but do
+            // not manufacture or submit a NOx value.
+            target.putNull("nox");
             putReading(target, "temperature", readings, "oil_temp_c");
             putReading(target, "lambda", readings, "lambda_value");
             putReading(target, "rpm", readings, "rpm");

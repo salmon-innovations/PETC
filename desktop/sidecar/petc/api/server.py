@@ -43,7 +43,29 @@ from ..runtime import (
 logger = logging.getLogger(__name__)
 
 
-def _evaluated_pass_fail(fuel_type: FuelType | str, readings: dict, analyzer_value: bool | None) -> bool | None:
+def _gas_limits(vehicle_type: str | None, year_model: int | None) -> tuple[float, float]:
+    """Return CO/HC limits for the vehicle category and model year.
+
+    The posted GAS MOTOR table treats 2017 as the first year of the newest
+    band, resolving the overlap between its "2008 - 2017" and
+    "2017 - onwards" labels.
+    """
+    if (vehicle_type or "").upper() != "MOTORCYCLE":
+        return 3.5, 600.0
+    if (year_model or 0) >= 2017:
+        return 2.5, 1000.0
+    if (year_model or 0) >= 2008:
+        return 3.5, 4500.0
+    return 4.5, 6000.0
+
+
+def _evaluated_pass_fail(
+    fuel_type: FuelType | str,
+    readings: dict,
+    analyzer_value: bool | None,
+    vehicle_type: str | None = None,
+    year_model: int | None = None,
+) -> bool | None:
     """Return the one persisted verdict used by Run Test and LTMS Upload.
 
     Prefer an explicit analyzer verdict.  MQ-550 frames do not include one, so
@@ -55,7 +77,8 @@ def _evaluated_pass_fail(fuel_type: FuelType | str, readings: dict, analyzer_val
         return analyzer_value
     try:
         if (fuel_type.value if isinstance(fuel_type, FuelType) else fuel_type).upper() == FuelType.GAS.value:
-            return float(readings["co_pct"]) <= 3.5 and float(readings["hc_ppm"]) <= 600
+            co_limit, hc_limit = _gas_limits(vehicle_type, year_model)
+            return float(readings["co_pct"]) <= co_limit and float(readings["hc_ppm"]) <= hc_limit
         return float(readings["opacity_pct"]) <= 65 and float(readings["k_value"]) <= 2.5
     except (KeyError, TypeError, ValueError):
         return None
@@ -211,6 +234,8 @@ class StartTestRequest(BaseModel):
     operator_id: str
     plate_number: str
     fuel_type: str  # "GAS" | "DIESEL"
+    vehicle_type: Optional[str] = None
+    year_model: Optional[int] = None
     inspection_purpose: Literal[
         "FOR_RENEWAL",
         "FOR_INIT_REG",
@@ -807,7 +832,7 @@ def start_test(
     cloud_sync: CloudSyncPusher = Depends(_get_cloud_sync),
 ) -> StartTestResponse:
     from ..db.session import SessionLocal
-    from ..db.models import EmissionTest, User
+    from ..db.models import EmissionTest, User, VehicleCache
     from ..submissions.reconciler import get_cached_lane_status
     from ..analyzer.mock import MockAnalyzer
 
@@ -843,6 +868,17 @@ def start_test(
     test_id = str(uuid.uuid4())
     plate_number = _normalize_plate(req.plate_number)
     with SessionLocal() as session:
+        vehicle_type = req.vehicle_type
+        year_model = req.year_model
+        if vehicle_type is None or year_model is None:
+            cached_vehicle = (
+                session.query(VehicleCache)
+                .filter(VehicleCache.plate_number == plate_number)
+                .first()
+            )
+            if cached_vehicle is not None:
+                vehicle_type = vehicle_type or cached_vehicle.vehicle_type
+                year_model = year_model if year_model is not None else (cached_vehicle.year_model or cached_vehicle.year)
         lock_after = started_at.replace(tzinfo=None) - timedelta(seconds=FAILED_RETEST_LOCK_SECONDS)
         recent_failed = (
             session.query(EmissionTest)
@@ -885,6 +921,8 @@ def start_test(
             operator_id=req.operator_id,
             plate_number=plate_number,
             fuel_type=req.fuel_type.upper(),
+            vehicle_type=vehicle_type.upper() if vehicle_type else None,
+            year_model=year_model,
             inspection_purpose=req.inspection_purpose,
             session_token=token,
             started_at=started_at,
@@ -895,6 +933,8 @@ def start_test(
             "plateNumber": plate_number,
             "fuelType": req.fuel_type.upper(),
             "inspectionPurpose": req.inspection_purpose,
+            "vehicleType": vehicle_type,
+            "yearModel": year_model,
             "operatorId": req.operator_id,
         }, req.operator_id)
         session.commit()
@@ -908,6 +948,8 @@ def start_test(
             "operator_id": req.operator_id,
             "plate_number": plate_number,
             "fuel_type": req.fuel_type.upper(),
+            "vehicle_type": vehicle_type,
+            "year_model": year_model,
             "inspection_purpose": req.inspection_purpose,
             "started_at": started_at.isoformat(),
             "center_id": _trusted_center_id(lane),
@@ -989,7 +1031,9 @@ def get_result(
                 )
 
         test.fuel_type = result.fuel_type.value
-        persisted_pass_fail = _evaluated_pass_fail(result.fuel_type, readings, result.pass_fail)
+        persisted_pass_fail = _evaluated_pass_fail(
+            result.fuel_type, readings, result.pass_fail, test.vehicle_type, test.year_model,
+        )
         test.pass_fail = persisted_pass_fail
         test.analyzer_serial = result.serial_no
         test.raw_bytes_hex = raw_bytes_hex
@@ -1599,8 +1643,25 @@ def submit_upload_v1(
         )
         payload["readings"] = readings
         captured_verdict = test.pass_fail
+        # Older saved tests predate the vehicle snapshot.  When the upload
+        # wizard supplies the LTMS vehicle data, backfill it and re-evaluate
+        # the unchanged analyzer frame with the correct GAS MOTOR band.
+        if test.vehicle_type is None and vehicle.get("vehicleType"):
+            test.vehicle_type = str(vehicle["vehicleType"]).upper()
+            raw_year_model = vehicle.get("yearModel")
+            try:
+                test.year_model = int(raw_year_model) if raw_year_model is not None else None
+            except (TypeError, ValueError):
+                test.year_model = None
+            if test.fuel_type.upper() == FuelType.GAS.value:
+                captured_verdict = _evaluated_pass_fail(
+                    test.fuel_type, saved_readings, None, test.vehicle_type, test.year_model,
+                )
+                test.pass_fail = captured_verdict
         if captured_verdict is None:
-            captured_verdict = _evaluated_pass_fail(test.fuel_type, saved_readings, None)
+            captured_verdict = _evaluated_pass_fail(
+                test.fuel_type, saved_readings, None, test.vehicle_type, test.year_model,
+            )
             if captured_verdict is None:
                 raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "The saved analyzer readings cannot be evaluated")
             # Upgrade a legacy record as it is submitted, using its unchanged

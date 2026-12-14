@@ -298,7 +298,7 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
   }, [lookupEnabled, test.plateNumber]);
 
   const verdict = useMemo(() => {
-    const calculated = evaluateEmission(vehicle.fuelType, detail?.readings ?? {}, engineFlags);
+    const calculated = evaluateEmission(vehicle.fuelType, detail?.readings ?? {}, engineFlags, vehicle);
     // The test record is the authoritative captured result.  Older records
     // without a saved verdict retain the existing display-only calculation.
     if (typeof detail?.passFail !== "boolean") return calculated;
@@ -307,7 +307,7 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
       pass: detail.passFail,
       label: detail.passFail ? "PASS" as const : "FAIL" as const,
     };
-  }, [detail?.passFail, detail?.readings, engineFlags, vehicle.fuelType]);
+  }, [detail?.passFail, detail?.readings, engineFlags, vehicle]);
 
   const payload = useMemo(() => ({
     centerName: "PETC Center",
