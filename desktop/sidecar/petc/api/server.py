@@ -1612,6 +1612,17 @@ def submit_upload_v1(
             "reasons": payload.get("verdict", {}).get("reasons", []),
         }
         _validate_submission_payload(payload, test, readings, len(test.photos))
+        if cc.is_available():
+            # A visible vehicle photo alone is not the private four-view JPEG
+            # that IRDS requires. Reject before creating/pushing a cloud
+            # submission so the operator can retake it in Step 5.
+            from ..submissions.evidence import irds_evidence_path
+            evidence_path = irds_evidence_path(test.id)
+            if not evidence_path.is_file() or evidence_path.stat().st_size < 4:
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    "IRDS verification evidence is missing. Return to Step 5 and retake the vehicle verification photo before submitting.",
+                )
 
         # Collect photo rows now (before session closes)
         photo_rows: list[tuple[str, str, str, str]] = [
