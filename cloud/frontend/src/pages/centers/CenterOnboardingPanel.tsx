@@ -27,8 +27,6 @@ interface LtmsStatus {
 }
 
 interface AccreditationStatus {
-  tesdaAccrNo: string;
-  tesdaExpDate: string;
   petcAccrExp: string;
   petcAuthExp: string;
   revision: number;
@@ -36,8 +34,10 @@ interface AccreditationStatus {
 }
 
 const emptyAccreditation: AccreditationStatus = {
-  tesdaAccrNo: "", tesdaExpDate: "", petcAccrExp: "", petcAuthExp: "", revision: 0, updatedAt: "",
+  petcAccrExp: "", petcAuthExp: "", revision: 0, updatedAt: "",
 };
+interface Technician { id: string; fullName: string; tesdaAccrNo: string; tesdaExpDate: string; active: boolean; }
+const emptyTechnician = { fullName: "", tesdaAccrNo: "", tesdaExpDate: "", active: true };
 
 export default function CenterOnboardingPanel({ tenantId }: { tenantId: string }) {
   const qc = useQueryClient();
@@ -47,9 +47,11 @@ export default function CenterOnboardingPanel({ tenantId }: { tenantId: string }
   const [ltmsDraft, setLtmsDraft] = useState(emptyLtmsSetup);
   const [showSetup, setShowSetup] = useState(false);
   const [accreditationDraft, setAccreditationDraft] = useState<AccreditationStatus | null>(null);
+  const [technicianDraft, setTechnicianDraft] = useState(emptyTechnician);
   const contactKey = ["billing-contact", tenantId];
   const ltmsKey = ["ltms-config", tenantId];
   const accreditationKey = ["ltms-accreditation", tenantId];
+  const techniciansKey = ["ltms-technicians", tenantId];
 
   const contact = useQuery({
     queryKey: contactKey,
@@ -91,6 +93,11 @@ export default function CenterOnboardingPanel({ tenantId }: { tenantId: string }
       qc.setQueryData(accreditationKey, value);
       setAccreditationDraft(null);
     },
+  });
+  const technicians = useQuery({ queryKey: techniciansKey, queryFn: async () => (await api.get<Technician[]>(`${ltmsPath}/technicians`)).data });
+  const addTechnician = useMutation({
+    mutationFn: async () => (await api.post<Technician>(`${ltmsPath}/technicians`, technicianDraft)).data,
+    onSuccess: () => { setTechnicianDraft(emptyTechnician); qc.invalidateQueries({ queryKey: techniciansKey }); },
   });
 
   const saveContact = useMutation({
@@ -250,8 +257,6 @@ export default function CenterOnboardingPanel({ tenantId }: { tenantId: string }
             <p className="text-xs text-slate-500 mt-0.5">Cloud-approved values sent to LTMS. All dates use YYYY-MM-DD.</p>
           </div>
           {([
-            ["tesdaAccrNo", "TESDA accreditation number", "text"],
-            ["tesdaExpDate", "TESDA credential expiry", "date"],
             ["petcAccrExp", "DTI certificate expiry", "date"],
             ["petcAuthExp", "DOTr authorization expiry", "date"],
           ] as const).map(([field, label, type]) => {
@@ -279,6 +284,18 @@ export default function CenterOnboardingPanel({ tenantId }: { tenantId: string }
           {accreditation.isError && <p role="alert" className="text-xs font-bold text-red-600">Unable to load accreditation.</p>}
           {saveAccreditation.error && <p role="alert" className="text-xs font-bold text-red-600">{requestMessage(saveAccreditation.error, "Unable to save accreditation.")}</p>}
         </form>
+
+        <section className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+          <div><h3 className="text-xs font-black text-slate-800">Authorized testing technicians</h3><p className="text-xs text-slate-500">Add every technician who may perform an LTMS test. Each has an individual TESDA credential.</p></div>
+          {technicians.data?.map((item) => <div key={item.id} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"><span className="font-bold">{item.fullName}</span><span className="text-slate-500"> · {item.tesdaAccrNo} · expires {item.tesdaExpDate}</span></div>)}
+          <form className="grid grid-cols-1 sm:grid-cols-3 gap-3" onSubmit={(e) => { e.preventDefault(); addTechnician.mutate(); }}>
+            <input required placeholder="Full technician name" value={technicianDraft.fullName} onChange={(e) => setTechnicianDraft({ ...technicianDraft, fullName: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            <input required placeholder="TESDA certificate number" value={technicianDraft.tesdaAccrNo} onChange={(e) => setTechnicianDraft({ ...technicianDraft, tesdaAccrNo: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            <input required type="date" value={technicianDraft.tesdaExpDate} onChange={(e) => setTechnicianDraft({ ...technicianDraft, tesdaExpDate: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            <button type="submit" disabled={addTechnician.isPending} className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-extrabold text-white disabled:opacity-50">{addTechnician.isPending ? "Adding…" : "Add technician"}</button>
+          </form>
+          {addTechnician.error && <p role="alert" className="text-xs font-bold text-red-600">{requestMessage(addTechnician.error, "Unable to add technician.")}</p>}
+        </section>
 
         <AnimatePresence>
           {showSetup && ltms.data === null && (

@@ -132,6 +132,12 @@ export interface LtmsSubmitResponse {
   submissionId?: string;
 }
 
+export interface LtmsTechnicianOption {
+  id: string;
+  fullName: string;
+  tesdaExpDate: string;
+}
+
 export interface SidecarApiError {
   code?: string;
   message?: string;
@@ -582,6 +588,11 @@ export const sidecarClient = {
     const c = await client();
     const { data } = await c.post("/api/v1/upload/submit", { payload });
     return data;
+  },
+
+  async getLtmsTechnicians(): Promise<LtmsTechnicianOption[]> {
+    const c = await client();
+    return (await c.get("/ltms/technicians")).data;
   },
 
   async cecPdfUrl(submissionId: string): Promise<string> {

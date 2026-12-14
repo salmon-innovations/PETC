@@ -1,6 +1,6 @@
 {
   "name": "petc-desktop",
-  "version": "0.1.66",
+  "version": "0.1.67",
   "description": "PETC Desktop — Electron + Python sidecar for emission testing centers",
   "private": true,
   "main": "electron/dist/main.js",
