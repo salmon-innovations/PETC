@@ -388,8 +388,8 @@ class SubmissionReconciler:
                     test_row.uploaded_at = now
             session.commit()
 
-        logger.info(
-            "Submission %s resolved → %s (cert=%s)",
+            logger.info(
+                "Submission %s resolved -> %s (cert=%s)",
             submission_id,
             status.state,
             status.certificate_no,
