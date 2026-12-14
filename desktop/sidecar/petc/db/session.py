@@ -75,6 +75,11 @@ def _additive_sqlite_migrations() -> None:
         },
         "emission_tests": {
             "inspection_purpose": "VARCHAR DEFAULT 'FOR_RENEWAL' NOT NULL",
+            "center_id": "VARCHAR",
+            "lane_id": "VARCHAR",
+            "lane_number": "INTEGER",
+            "vehicle_type": "VARCHAR",
+            "year_model": "INTEGER",
         },
         "ltms_submissions": {
             "payload_json": "TEXT",
@@ -86,11 +91,6 @@ def _additive_sqlite_migrations() -> None:
             "lane_id": "VARCHAR",
             "lane_number": "INTEGER",
             "next_retry": "DATETIME",
-        },
-        "emission_tests": {
-            "center_id": "VARCHAR",
-            "lane_id": "VARCHAR",
-            "lane_number": "INTEGER",
         },
         "receipts": {
             "submission_id": "VARCHAR",

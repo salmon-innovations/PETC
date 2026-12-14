@@ -27,7 +27,7 @@ class LtmsCecPayloadMapperTest {
                     "address": "Quezon City"
                   },
                   "technician": { "technicianName": "Juan Dela Cruz" },
-                  "readings": { "co_pct": 0.32, "hc_ppm": 123, "co2_pct": 12.5, "o2_pct": 0.5, "rpm": 2500 }
+                  "readings": { "co_pct": 0.32, "hc_ppm": 123, "co2_pct": 12.5, "o2_pct": 0.5, "no_ppm": 0, "rpm": 2500 }
                 }
                 """), "202612345000001").payload();
 
