@@ -152,6 +152,12 @@ class LaneQuota:
     business_date: str
     resets_at: Optional[str]
 
+@dataclass
+class LtmsTechnician:
+    id: str
+    full_name: str
+    tesda_exp_date: str
+
 
 class CloudClient:
     """Thin HTTP client for the Digiflash cloud API."""
@@ -315,6 +321,10 @@ class CloudClient:
             r.raise_for_status()
             body = r.json()
         return _lane_quota_from_body(body)
+
+    def get_ltms_technicians(self) -> list[LtmsTechnician]:
+        body = self._get("/api/ltms/technicians/me")
+        return [LtmsTechnician(item["id"], item["fullName"], item["tesdaExpDate"]) for item in body]
 
     def unlock_hardware(self, unlock_key: str) -> None:
         self._post("/api/hardware-lock/unlock", {"deviceFingerprint": self._headers["X-PETC-Device-Id"], "unlockKey": unlock_key})

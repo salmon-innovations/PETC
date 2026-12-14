@@ -355,6 +355,18 @@ class VehicleLookupRequest(BaseModel):
 class UploadSubmitRequest(BaseModel):
     payload: dict
 
+@app.get("/ltms/technicians")
+def ltms_technicians() -> list[dict]:
+    """Cloud-approved, active technician directory for Step 4; never expose TESDA numbers locally."""
+    from ..cloud_client import CloudUnavailableError, get_client
+    try:
+        return [{"id": item.id, "fullName": item.full_name, "tesdaExpDate": item.tesda_exp_date}
+                for item in get_client().get_ltms_technicians()]
+    except CloudUnavailableError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Cloud connection is required to load technicians") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Unable to load approved technicians from cloud") from exc
+
 
 class BillingTopUpRequest(BaseModel):
     amount_centavos: int
@@ -2677,7 +2689,7 @@ def _validate_submission_payload(payload: dict, test, readings: dict, photo_coun
     else:
         _require_nonblank(owner.get("lastName") or owner.get("organization"), "owner name")
     _require_nonblank(technician.get("technicianName"), "technician.technicianName")
-    _require_nonblank(technician.get("tesdaCertNo") or technician.get("certificationNo"), "technician certification")
+    _require_nonblank(technician.get("technicianId"), "approved technician selection")
     _validate_readings_for_do(vehicle.get("fuelType") or test.fuel_type, readings)
     if photo_count <= 0:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "at least one captured test photo is required")

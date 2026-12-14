@@ -509,6 +509,7 @@ def test_upload_submit_accepts_full_wizard_payload(client, fuel_type, plate_numb
         # the captured test verdict instead of trusting browser state.
         "verdict": {"pass": False, "label": "FAIL", "reasons": ["forged"]},
         "technician": {
+                "technicianId": "technician-1",
             "technicianName": "Mock PETC Operator",
             "tesdaCertNo": "TESDA-MOCK-001",
             "certificationNo": "PETC-CERT-MOCK",
@@ -597,6 +598,7 @@ def test_cloud_upload_waits_for_acceptance_and_makes_cec_available(client, monke
         "readings": detail["readings"],
         "verdict": {"pass": True, "label": "PASS", "reasons": []},
         "technician": {
+                "technicianId": "technician-1",
             "technicianName": "Mock PETC Operator",
             "tesdaCertNo": "TESDA-MOCK-001",
             "certificationNo": "PETC-CERT-MOCK",

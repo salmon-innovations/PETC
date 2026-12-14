@@ -15,7 +15,7 @@ import {
   WarningCircle,
   Check,
 } from "@phosphor-icons/react";
-import { isLtmsNonterminalState, isLtmsSuccessState, sidecarClient, sidecarErrorMessage, type LtmsSubmitResponse, type VehicleLookupResponse } from "../../api/sidecarClient";
+import { isLtmsNonterminalState, isLtmsSuccessState, sidecarClient, sidecarErrorMessage, type LtmsSubmitResponse, type LtmsTechnicianOption, type VehicleLookupResponse } from "../../api/sidecarClient";
 import { useAuthStore } from "../../store/authStore";
 import { INSPECTION_PURPOSE_LABELS, type Classification, type DotrVehicleGroup, type EmissionTest, type EmissionTestDetail, type FuelType, type InspectionPurpose, type OwnerInfo, type TestPhoto, type VehicleInfo } from "../../types";
 import { evaluateEmission, type EngineFlags } from "../../utils/emissionLimits";
@@ -52,6 +52,7 @@ type VehicleForm = {
 type OwnerForm = OwnerInfo;
 
 type TechnicianForm = {
+  technicianId: string;
   technicianName: string;
   tesdaCertNo: string;
   certificationNo: string;
@@ -263,6 +264,7 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
   });
   const user = useAuthStore((state) => state.user);
   const [technician, setTechnician] = useState<TechnicianForm>({
+    technicianId: "",
     technicianName: user?.fullName ?? "Operator",
     tesdaCertNo: user?.tesdaCertNo ?? "",
     certificationNo: user?.certificationNo ?? "",
@@ -273,6 +275,11 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
   const { data: detail } = useQuery({
     queryKey: ["test-detail", test.id],
     queryFn: () => sidecarClient.getTestDetail(test.id),
+  });
+  const techniciansQuery = useQuery<LtmsTechnicianOption[]>({
+    queryKey: ["ltms-technicians"],
+    queryFn: () => sidecarClient.getLtmsTechnicians(),
+    staleTime: 60_000,
   });
 
   const lookupMutation = useMutation({
@@ -446,6 +453,9 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
           {step === 4 && (
             <TechnicianStep
               technician={technician}
+              technicians={techniciansQuery.data ?? []}
+              loading={techniciansQuery.isLoading}
+              error={techniciansQuery.isError}
               onChange={setTechnician}
               onBack={goBack}
               onNext={goNext}
@@ -590,22 +600,34 @@ function ResultsStep({ fuelType, readings, flags, verdict, onChange, onBack, onN
   );
 }
 
-function TechnicianStep({ technician, onChange, onBack, onNext }: {
+function TechnicianStep({ technician, technicians, loading, error, onChange, onBack, onNext }: {
   technician: TechnicianForm;
+  technicians: LtmsTechnicianOption[];
+  loading: boolean;
+  error: boolean;
   onChange: (technician: TechnicianForm) => void;
   onBack: () => void;
   onNext: () => void;
 }) {
-  const set = <K extends keyof TechnicianForm>(key: K, value: TechnicianForm[K]) => onChange({ ...technician, [key]: value });
-  const valid = technician.technicianName && technician.tesdaCertNo && technician.certificationNo;
+  const select = (id: string) => {
+    const selected = technicians.find((item) => item.id === id);
+    if (selected) onChange({ ...technician, technicianId: selected.id, technicianName: selected.fullName, tesdaCertNo: "", certificationNo: "" });
+  };
+  const valid = technician.technicianId && technician.technicianName;
 
   return (
     <section className="bg-white rounded-3xl border border-slate-200/90 shadow-sm p-7 space-y-6">
       <StepHeading title="Step 4 - Authorized Testing Technician" />
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
-        <TextField label="Technician Name" value={technician.technicianName} onChange={(value) => set("technicianName", value)} />
-        <TextField label="TESDA Cert. No" value={technician.tesdaCertNo} onChange={(value) => set("tesdaCertNo", value)} />
-        <TextField label="Center Cert. No" value={technician.certificationNo} onChange={(value) => set("certificationNo", value)} />
+      <div className="space-y-2">
+        <label className="block text-sm font-bold text-slate-700">Approved technician</label>
+        <select value={technician.technicianId} onChange={(event) => select(event.target.value)} disabled={loading || error}
+          className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-800 disabled:bg-slate-100">
+          <option value="">{loading ? "Loading approved technicians…" : "Select technician"}</option>
+          {technicians.map((item) => <option key={item.id} value={item.id}>{item.fullName} — TESDA valid until {item.tesdaExpDate}</option>)}
+        </select>
+        {error && <p className="text-sm font-semibold text-red-600">Could not load the approved technician list. Reconnect to the cloud and try again.</p>}
+        {!loading && !error && technicians.length === 0 && <p className="text-sm font-semibold text-amber-700">No active technician is configured for this center. Ask a Super Admin to add one in LTMS setup.</p>}
+        <p className="text-xs text-slate-500">TESDA credential numbers stay in the cloud and are selected only from the approved technician profile.</p>
       </div>
       <FooterNav nextDisabled={!valid} onBack={onBack} onNext={onNext} />
     </section>
