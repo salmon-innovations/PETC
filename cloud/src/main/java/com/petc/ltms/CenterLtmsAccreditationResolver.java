@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.petc.ltms.config.CenterLtmsAccreditationRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
@@ -16,6 +17,7 @@ public class CenterLtmsAccreditationResolver {
     private final ObjectMapper mapper;
     private final Clock clock;
 
+    @Autowired
     public CenterLtmsAccreditationResolver(CenterLtmsAccreditationRepository repository, ObjectMapper mapper) {
         this(repository, mapper, Clock.system(java.time.ZoneId.of("Asia/Manila")));
     }
