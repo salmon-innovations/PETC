@@ -502,7 +502,12 @@ def test_upload_submit_accepts_full_wizard_payload(client, fuel_type, plate_numb
             "series": lookup["vehicle"]["series"],
             "yearModel": lookup["vehicle"]["yearModel"],
         },
-        "owner": lookup["owner"],
+        "owner": {
+            **lookup["owner"],
+            "province": "BULACAN",
+            "barangay": "POBLACION II",
+            "zipCode": "3019",
+        },
         "engineFlags": {"turbo": "NON_TURBO", "aspiration": "N_ASPIRATED", "condition": "CONVENTIONAL"},
         "readings": detail["readings"],
         # The renderer's verdict is deliberately wrong; the upload must use
@@ -593,7 +598,12 @@ def test_cloud_upload_waits_for_acceptance_and_makes_cec_available(client, monke
             "series": lookup["vehicle"]["series"],
             "yearModel": lookup["vehicle"]["yearModel"],
         },
-        "owner": lookup["owner"],
+        "owner": {
+            **lookup["owner"],
+            "province": "BULACAN",
+            "barangay": "POBLACION II",
+            "zipCode": "3019",
+        },
         "engineFlags": {"turbo": "NON_TURBO", "aspiration": "N_ASPIRATED", "condition": "CONVENTIONAL"},
         "readings": detail["readings"],
         "verdict": {"pass": True, "label": "PASS", "reasons": []},
