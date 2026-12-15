@@ -21,7 +21,7 @@ import {
   ShieldCheck,
   Sliders,
 } from "@phosphor-icons/react";
-import { sidecarClient, type AnalyzerSettings, type AnalyzerType, type PrinterSettings } from "../../api/sidecarClient";
+import { sidecarClient, sidecarErrorMessage, type AnalyzerSettings, type AnalyzerType, type PrinterSettings } from "../../api/sidecarClient";
 import { triggerAlert } from "../../store/alertStore";
 
 interface AnalyzerOption {
@@ -139,6 +139,7 @@ export default function SettingsPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-8 space-y-6">
+          <WorkstationIdentitySection />
           <HardwareUnlockSection />
           <AnalyzerHardwareSection />
           <CameraHardwareSection />
@@ -156,15 +157,61 @@ export default function SettingsPage() {
   );
 }
 
+function WorkstationIdentitySection() {
+  const { data: identity, isLoading, isError } = useQuery({
+    queryKey: ["workstation-identity"],
+    queryFn: sidecarClient.getWorkstationIdentity,
+    staleTime: 60_000,
+  });
+
+  return (
+    <Panel icon={<HardDrives size={24} weight="fill" />} title="Workstation Identity & License" subtitle="Hardware identity and the commissioned license for this PETC workstation.">
+      {isLoading ? <div className="h-20 rounded-xl bg-slate-100 animate-pulse" /> : isError || !identity ? (
+        <p className="text-sm font-semibold text-red-700">Workstation identity could not be read. Restart the sidecar and try again.</p>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+          <IdentityValue label="Hardware serial" value={identity.hardwareSerial ?? "Not available from Windows"} />
+          <IdentityValue label="License key" value={identity.licenseKeyMasked} />
+          <IdentityValue label="License status" value={identity.licenseStatus} good={identity.licenseStatus === "Commissioned"} />
+          <IdentityValue label="Commissioned lane" value={identity.centerId ? `${identity.centerId} / Lane ${identity.laneNumber ?? "—"}` : "Not commissioned"} />
+          <div className="md:col-span-2">
+            <IdentityValue label="Hardware lock fingerprint" value={identity.deviceFingerprint} />
+          </div>
+        </div>
+      )}
+      <p className="text-xs text-slate-500">The license key is intentionally masked. Use the official commissioning file to replace it; do not copy keys between workstations.</p>
+    </Panel>
+  );
+}
+
+function IdentityValue({ label, value, good }: { label: string; value: string; good?: boolean }) {
+  return <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 min-w-0"><p className="text-xs font-bold uppercase tracking-wide text-slate-500">{label}</p><p className={`mt-1 font-mono text-sm font-bold break-all ${good === true ? "text-emerald-700" : "text-slate-800"}`}>{value}</p></div>;
+}
+
 function HardwareUnlockSection() {
   const queryClient = useQueryClient();
   const [unlockKey, setUnlockKey] = useState("");
+  const [importing, setImporting] = useState(false);
   const unlock = useMutation({
     mutationFn: () => sidecarClient.unlockHardware(unlockKey),
     onSuccess: async () => { setUnlockKey(""); await queryClient.invalidateQueries({ queryKey: ["sidecar-status"] }); triggerAlert.success("Hardware lock removed", "This workstation is approved for this lane."); },
-    onError: () => triggerAlert.error("Unlock failed", "The support unlock key is invalid, expired, or already used."),
+    onError: (error) => triggerAlert.error("Unlock failed", sidecarErrorMessage(error)),
   });
-  return <section className="rounded-2xl border border-orange-200 bg-orange-50 p-5 space-y-3"><div><h2 className="font-bold text-slate-900">Hardware lock recovery</h2><p className="text-sm text-slate-600">An administrator or technical support must generate the one-time weekly key in the PETC portal.</p></div><div className="flex flex-wrap gap-2"><input type="password" autoComplete="one-time-code" value={unlockKey} onChange={(event) => setUnlockKey(event.target.value)} placeholder="Hardware unlock key" className="min-w-64 flex-1 rounded-xl border border-orange-200 bg-white px-3 py-2 text-sm" /><button type="button" disabled={!unlockKey || unlock.isPending} onClick={() => unlock.mutate()} className="rounded-xl bg-orange-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{unlock.isPending ? "Unlocking…" : "Unlock workstation"}</button></div></section>;
+  const importKey = async () => {
+    setImporting(true);
+    try {
+      const result = await window.petcBridge.importHardwareUnlockKey();
+      if (!result.imported || !result.unlockKey) {
+        if (result.message && result.message !== "Import cancelled.") triggerAlert.error("Unlock key import failed", result.message);
+        return;
+      }
+      setUnlockKey(result.unlockKey);
+      triggerAlert.success("Unlock key imported", result.expiresAt ? `The portal key expires ${new Date(result.expiresAt).toLocaleString()}.` : "The portal key is ready to use.");
+    } finally {
+      setImporting(false);
+    }
+  };
+  return <section className="rounded-2xl border border-orange-200 bg-orange-50 p-5 space-y-3"><div><h2 className="font-bold text-slate-900">Hardware lock recovery</h2><p className="text-sm text-slate-600">Import the one-time key file downloaded from the PETC portal, or paste the key. The file is read once and is never saved by DIGIFLASH.</p></div><div className="flex flex-wrap gap-2"><input type="password" autoComplete="one-time-code" value={unlockKey} onChange={(event) => setUnlockKey(event.target.value)} placeholder="Hardware unlock key" className="min-w-64 flex-1 rounded-xl border border-orange-200 bg-white px-3 py-2 text-sm" /><button type="button" disabled={importing || unlock.isPending} onClick={() => void importKey()} className="inline-flex items-center gap-1.5 rounded-xl border border-orange-300 bg-white px-4 py-2 text-sm font-bold text-orange-800 disabled:opacity-50"><FileArrowUp size={16} weight="bold" />{importing ? "Importing…" : "Import key file (USB)"}</button><button type="button" disabled={!unlockKey || unlock.isPending} onClick={() => unlock.mutate()} className="rounded-xl bg-orange-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{unlock.isPending ? "Unlocking…" : "Unlock workstation"}</button></div></section>;
 }
 
 function WorkstationPowerSection() {
@@ -456,8 +503,10 @@ function CameraHardwareSection() {
 function PrinterHardwareSection() {
   const queryClient = useQueryClient();
   const { data: saved } = useQuery({ queryKey: ["printer-settings"], queryFn: sidecarClient.getPrinterSettings });
-  const [form, setForm] = useState<PrinterSettings | null>(null);
-  useEffect(() => { if (saved && form === null) setForm(saved); }, [saved, form]);
+  const [form, setForm] = useState<PrinterSettings>({ type: "mock", port: "COM1", baud: 9600 });
+  useEffect(() => {
+    if (saved && form.type === "mock" && form.port === "COM1") setForm(saved);
+  }, [saved, form]);
   const save = useMutation({
     mutationFn: (settings: PrinterSettings) => sidecarClient.updatePrinterSettings(settings),
     onSuccess: async () => {
@@ -472,6 +521,26 @@ function PrinterHardwareSection() {
     onSuccess: (ports) => triggerAlert.success("Printer scan complete", ports.length ? `${ports.length} Windows COM port${ports.length === 1 ? "" : "s"} found.` : "No COM ports were found in Windows Device Manager."),
     onError: () => triggerAlert.error("Printer scan failed", "Windows COM port discovery could not be completed."),
   });
+  useEffect(() => { scan.mutate(); }, []);
+  return <Panel icon={<Printer size={24} weight="fill" />} title="CEC Printer" subtitle="Select the connected printer. DIGIFLASH configures supported serial printers automatically.">
+    <div className="space-y-3">
+      <Field label="Selected printer">
+        <select
+          value={form?.type === "serial_escpos" ? form.port : ""}
+          onChange={(event) => {
+            if (event.target.value) save.mutate({ type: "serial_escpos", port: event.target.value, baud: 9600 });
+          }}
+          disabled={save.isPending || scan.isPending}
+          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-semibold disabled:bg-slate-100"
+        >
+          <option value="">{scan.isPending ? "Finding connected printers..." : "Select a connected printer"}</option>
+          {scan.data?.map((printer) => <option key={printer.device} value={printer.device}>{printer.description || "Serial printer"} ({printer.device}){printer.manufacturer ? ` — ${printer.manufacturer}` : ""}</option>)}
+        </select>
+      </Field>
+      {!scan.isPending && scan.data?.length === 0 && <p className="text-xs font-semibold text-amber-700">No supported serial printers were detected. Connect and power on the printer, then reopen Settings.</p>}
+      <p className="text-xs text-slate-500">The selected printer is saved immediately. COM port, baud rate, and adapter details are configured automatically.</p>
+    </div>
+  </Panel>;
   if (!form) return <Panel icon={<Printer size={24} weight="fill" />} title="Thermal Printer" subtitle="Loading printer configuration..."><div className="h-12 rounded-xl bg-slate-100 animate-pulse" /></Panel>;
   return <Panel icon={<Printer size={24} weight="fill" />} title="Thermal Printer" subtitle="Type the actual serial COM port, or scan Windows Device Manager and choose a detected port.">
     <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
@@ -479,7 +548,7 @@ function PrinterHardwareSection() {
       <Field label="COM Port"><input value={form.port} disabled={form.type === "mock"} onChange={(event) => setForm({ ...form, port: event.target.value.toUpperCase().replace(/\s/g, "") })} placeholder="COM4" spellCheck={false} className="w-full rounded-xl border border-slate-300 px-3 py-2.5 font-mono font-semibold uppercase disabled:bg-slate-100" /></Field>
       <Field label="Baud Rate"><input type="number" min="1" value={form.baud} disabled={form.type === "mock"} onChange={(event) => setForm({ ...form, baud: Number(event.target.value) })} className="w-full rounded-xl border border-slate-300 px-3 py-2.5 font-semibold disabled:bg-slate-100" /></Field>
     </div>
-    {form.type === "serial_escpos" && <div className="mt-3 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3"><div className="flex flex-wrap items-center gap-3"><button type="button" onClick={() => scan.mutate()} disabled={scan.isPending} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-700 disabled:opacity-50"><ArrowsClockwise size={16} weight="bold" className={scan.isPending ? "animate-spin" : ""} />{scan.isPending ? "Scanning ports..." : "Scan Printer"}</button><p className="text-xs text-slate-600">Scanning lists Device Manager COM ports without opening or interrupting the printer.</p></div>{scan.data?.length ? <Field label="Detected Windows COM ports"><select defaultValue="" onChange={(event) => { if (event.target.value) setForm({ ...form, port: event.target.value }); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold"><option value="" disabled>Select a detected port (optional)</option>{scan.data.map((port) => <option key={port.device} value={port.device}>{port.device} — {port.description || "Windows serial device"}{port.manufacturer ? ` (${port.manufacturer})` : ""}</option>)}</select></Field> : null}</div>}
+    {form.type === "serial_escpos" && <div className="mt-3 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3"><div className="flex flex-wrap items-center gap-3"><button type="button" onClick={() => scan.mutate()} disabled={scan.isPending} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-700 disabled:opacity-50"><ArrowsClockwise size={16} weight="bold" className={scan.isPending ? "animate-spin" : ""} />{scan.isPending ? "Scanning ports..." : "Scan Printer"}</button><p className="text-xs text-slate-600">Scanning lists Device Manager COM ports without opening or interrupting the printer.</p></div>{scan.data?.length ? <Field label="Detected Windows COM ports"><select defaultValue="" onChange={(event) => { if (event.target.value) setForm({ ...form, port: event.target.value }); }} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold"><option value="" disabled>Select a detected port (optional)</option>{scan.data?.map((port) => <option key={port.device} value={port.device}>{port.device} — {port.description || "Windows serial device"}{port.manufacturer ? ` (${port.manufacturer})` : ""}</option>)}</select></Field> : null}</div>}
     <button type="button" onClick={() => save.mutate(form)} disabled={save.isPending} className="mt-4 rounded-xl bg-blue-600 px-4 py-2.5 font-bold text-white hover:bg-blue-700 disabled:opacity-50">{save.isPending ? "Testing printer..." : "Save & Test Printer"}</button>
   </Panel>;
 }

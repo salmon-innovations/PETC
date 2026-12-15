@@ -381,7 +381,7 @@ function CecViewerModal({
 }
 
 function LtmsStateBadge({ state }: { state: string | null }) {
-  const label = state ?? "pending LTMS";
+  const label = isLtmsSuccessState(state) ? "PASSED" : (state ?? "pending LTMS");
   const cls = clsx(
     "rounded-full px-3 py-1 text-xs font-bold border uppercase tracking-wider",
     isLtmsSuccessState(state)

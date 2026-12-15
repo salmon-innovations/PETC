@@ -605,7 +605,7 @@ function LaneManagement({
   const [newLaneNumber, setNewLaneNumber] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [credential, setCredential] = useState<LaneCredential | null>(null);
-  const [unlockKey, setUnlockKey] = useState<(UnlockKeyResponse & { laneNumber: number }) | null>(null);
+  const [unlockKey, setUnlockKey] = useState<(UnlockKeyResponse & { laneId: string; laneNumber: number; centerSlug: string }) | null>(null);
   const [unlockCopied, setUnlockCopied] = useState(false);
 
   const refresh = () => {
@@ -662,7 +662,9 @@ function LaneManagement({
     mutationFn: (lane: Lane) =>
       api.post<UnlockKeyResponse>(`/hardware-lock/lanes/${lane.id}/unlock-keys`).then((r) => ({
         ...r.data,
+        laneId: lane.id,
         laneNumber: lane.laneNumber,
+        centerSlug,
       })),
     onSuccess: (data) => {
       setUnlockCopied(false);
@@ -693,6 +695,25 @@ function LaneManagement({
     if (!unlockKey) return;
     await navigator.clipboard.writeText(unlockKey.unlockKey);
     setUnlockCopied(true);
+  };
+
+  const downloadUnlockKey = () => {
+    if (!unlockKey) return;
+    const contents = `${JSON.stringify({
+      format: "DIGIFLASH_HARDWARE_UNLOCK_KEY",
+      version: 1,
+      centerSlug: unlockKey.centerSlug,
+      laneId: unlockKey.laneId,
+      laneNumber: unlockKey.laneNumber,
+      expiresAt: unlockKey.expiresAt,
+      unlockKey: unlockKey.unlockKey,
+    }, null, 2)}\n`;
+    const url = URL.createObjectURL(new Blob([contents], { type: "application/json;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${unlockKey.centerSlug}-lane-${unlockKey.laneNumber}-hardware-unlock.digiflash-unlock.json`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
@@ -790,6 +811,14 @@ function LaneManagement({
                   >
                     {unlockCopied ? <Check size={14} weight="bold" /> : <Copy size={14} weight="bold" />}
                     <span>{unlockCopied ? "Copied" : "Copy unlock key"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={downloadUnlockKey}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 px-3.5 py-2 text-xs font-extrabold text-white transition-colors cursor-pointer"
+                  >
+                    <DownloadSimple size={14} weight="bold" />
+                    <span>Download key file</span>
                   </button>
                   <button
                     type="button"

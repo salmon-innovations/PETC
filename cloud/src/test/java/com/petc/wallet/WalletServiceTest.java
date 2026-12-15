@@ -37,10 +37,10 @@ class WalletServiceTest {
     void chargePerUploadCentavos_fallsBackToPlatformDefault() {
         when(jdbc.queryForObject(anyString(), eq(Long.class), eq("tenant-1")))
                 .thenReturn(null);
-        when(settings.chargePerUploadCentavos()).thenReturn(8_000L);
+        when(settings.chargePerUploadCentavos()).thenReturn(10_000L);
         WalletService wallet = new WalletService(jdbc, settings, audit);
 
-        assertThat(wallet.chargePerUploadCentavos("tenant-1")).isEqualTo(8_000L);
+        assertThat(wallet.chargePerUploadCentavos("tenant-1")).isEqualTo(10_000L);
     }
 
     @Test
@@ -52,7 +52,7 @@ class WalletServiceTest {
                 .thenReturn(0);
         when(jdbc.queryForObject(anyString(), eq(OffsetDateTime.class)))
                 .thenReturn(updatedAt);
-        when(settings.chargePerUploadCentavos()).thenReturn(8_000L);
+        when(settings.chargePerUploadCentavos()).thenReturn(10_000L);
         when(settings.lowBalanceThresholdCentavos()).thenReturn(40_000L);
 
         WalletService.WalletSummary summary =

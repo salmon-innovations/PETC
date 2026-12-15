@@ -1,6 +1,7 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type OpenDialogOptions } from "electron";
 import * as path from "path";
 import * as fs from "fs";
+import { createServer } from "net";
 import { spawn, ChildProcess } from "child_process";
 import { randomBytes } from "crypto";
 import log from "electron-log";
@@ -15,6 +16,7 @@ log.transports.file.level = "info";
 
 // ── constants ─────────────────────────────────────────────────────────────
 const SIDECAR_PORT = 8765;
+const WORKSTATION_ZOOM_FACTOR = 0.85;
 const isDev = !app.isPackaged;
 // Keep integration-test data separate from an operator's normal desktop data.
 if (isDev && process.env.PETC_DEV_USER_DATA_DIR) {
@@ -32,6 +34,7 @@ if (!isDev) {
 
 // ── sidecar lifecycle ─────────────────────────────────────────────────────
 let sidecarProcess: ChildProcess | null = null;
+let sidecarPort = SIDECAR_PORT;
 let commissioningConfig: CommissioningConfig | null = null;
 let commissioningFilePath: string | null = null;
 // Capability shared only with the context-isolated PETC renderer and its
@@ -68,6 +71,18 @@ function sidecarArgs(): string[] {
   return [];
 }
 
+async function allocateSidecarPort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const reservation = createServer();
+    reservation.once("error", reject);
+    reservation.listen(0, "127.0.0.1", () => {
+      const address = reservation.address();
+      const port = typeof address === "object" && address ? address.port : SIDECAR_PORT;
+      reservation.close((error) => error ? reject(error) : resolve(port));
+    });
+  });
+}
+
 function spawnSidecar(): void {
   const bin = sidecarBinary();
   const args = sidecarArgs();
@@ -75,13 +90,13 @@ function spawnSidecar(): void {
     ? path.join(__dirname, "..", "..", "sidecar")
     : path.join(process.resourcesPath, "petc-sidecar");
 
-  log.info(`Spawning sidecar: ${bin} ${args.join(" ")} (cwd: ${cwd})`);
+  log.info(`Spawning sidecar on port ${sidecarPort}: ${bin} ${args.join(" ")} (cwd: ${cwd})`);
 
   sidecarProcess = spawn(bin, args, {
     cwd,
     env: {
       ...process.env,
-      PETC_PORT: String(SIDECAR_PORT),
+      PETC_PORT: String(sidecarPort),
       PETC_DATA_DIR: app.getPath("userData"),
       PETC_COMMISSIONING_TOKEN: commissioningToken,
       ...(commissioningConfig ? commissioningEnvironment(commissioningConfig) : {}),
@@ -123,16 +138,62 @@ function commissioningEnvironment(config: CommissioningConfig): NodeJS.ProcessEn
 }
 
 async function chooseAndInstallCommissioningFile(): Promise<CommissioningConfig | null> {
-  const result = await dialog.showOpenDialog({
+  const options: OpenDialogOptions = {
     title: "Select PETC commissioning file",
     properties: ["openFile"],
     filters: [{ name: "PETC properties", extensions: ["properties"] }],
-  });
+  };
+  const result = mainWindow
+    ? await dialog.showOpenDialog(mainWindow, options)
+    : await dialog.showOpenDialog(options);
   if (result.canceled || result.filePaths.length === 0) return null;
   const installedPath = path.join(app.getPath("userData"), "petc.properties");
   const config = installCommissioningFile(result.filePaths[0], app.getPath("userData"), app.isPackaged);
   commissioningFilePath = installedPath;
   return config;
+}
+
+type ImportedHardwareUnlockKey = {
+  unlockKey: string;
+  expiresAt?: string;
+  laneId?: string;
+  laneNumber?: number;
+};
+
+async function chooseHardwareUnlockKeyFile(): Promise<ImportedHardwareUnlockKey | null> {
+  const options: OpenDialogOptions = {
+    title: "Select DIGIFLASH hardware unlock key file",
+    properties: ["openFile"],
+    filters: [{ name: "DIGIFLASH unlock key", extensions: ["digiflash-unlock.json"] }, { name: "JSON files", extensions: ["json"] }],
+  };
+  const result = mainWindow
+    ? await dialog.showOpenDialog(mainWindow, options)
+    : await dialog.showOpenDialog(options);
+  if (result.canceled || result.filePaths.length === 0) return null;
+
+  const contents = await fs.promises.readFile(result.filePaths[0], "utf8");
+  if (Buffer.byteLength(contents, "utf8") > 8 * 1024) {
+    throw new Error("The unlock-key file is too large.");
+  }
+  const parsed: unknown = JSON.parse(contents);
+  if (!parsed || typeof parsed !== "object") {
+    throw new Error("The selected file is not a DIGIFLASH hardware unlock key.");
+  }
+  const file = parsed as Record<string, unknown>;
+  const unlockKey = typeof file.unlockKey === "string" ? file.unlockKey.trim() : "";
+  if (
+    file.format !== "DIGIFLASH_HARDWARE_UNLOCK_KEY"
+    || file.version !== 1
+    || !/^PETC-UNLOCK-[A-Za-z0-9_-]{20,}$/.test(unlockKey)
+  ) {
+    throw new Error("The selected file is not a valid DIGIFLASH hardware unlock key.");
+  }
+  return {
+    unlockKey,
+    expiresAt: typeof file.expiresAt === "string" ? file.expiresAt : undefined,
+    laneId: typeof file.laneId === "string" ? file.laneId : undefined,
+    laneNumber: typeof file.laneNumber === "number" ? file.laneNumber : undefined,
+  };
 }
 
 async function loadOrCommission(): Promise<CommissioningConfig | null> {
@@ -155,7 +216,7 @@ async function loadOrCommission(): Promise<CommissioningConfig | null> {
 
   await dialog.showMessageBox({
     type: "info",
-    title: "Commission PETC Desktop",
+    title: "Commission DIGIFLASH",
     message: "A commissioning file is required",
     detail: "Download the center-specific petc.properties file from the PETC portal, then select it in the next window.",
   });
@@ -203,7 +264,7 @@ function createWindow(): void {
       sandbox: true,
       // Fits the dense workstation interface while keeping normal browser
       // zoom keyboard controls available for accessibility.
-      zoomFactor: 0.85,
+      zoomFactor: WORKSTATION_ZOOM_FACTOR,
     },
   });
 
@@ -214,8 +275,28 @@ function createWindow(): void {
     mainWindow.loadFile(path.join(app.getAppPath(), "electron", "renderer", "index.html"));
   }
 
+  // Keep the original BrowserWindow scale. Chromium visual-zoom limits change
+  // startup rendering on some workstation graphics stacks, so only suppress
+  // keyboard zoom shortcuts. Do not suppress the Windows/Meta key by itself.
+  mainWindow.webContents.on("before-input-event", (event, input) => {
+    const key = input.key.toLowerCase();
+    const isZoomKey = key === "+" || key === "=" || key === "-" || key === "_" || key === "0";
+    if ((input.control || input.meta) && isZoomKey) event.preventDefault();
+  });
+
   if (kiosk) {
     Menu.setApplicationMenu(null);
+    // Keep the testing station above ordinary application windows. Windows
+    // still owns Alt+Tab and Task Manager, so those controls must be locked by
+    // Assigned Access/Shell Launcher on the workstation image.
+    mainWindow.setAlwaysOnTop(true, "screen-saver");
+    mainWindow.webContents.on("before-input-event", (event, input) => {
+      const key = input.key.toLowerCase();
+      const developerShortcut = input.control && input.shift && key === "i";
+      const reloadShortcut = (input.control && key === "r") || key === "f5";
+      const fullscreenShortcut = key === "f11";
+      if (developerShortcut || reloadShortcut || fullscreenShortcut) event.preventDefault();
+    });
     mainWindow.on("close", (event) => {
       if (!(app as any).isQuitting) {
         event.preventDefault();
@@ -232,6 +313,10 @@ function createWindow(): void {
       }, 150);
     });
     mainWindow.on("leave-full-screen", () => mainWindow?.setFullScreen(true));
+    mainWindow.on("restore", () => {
+      mainWindow?.setFullScreen(true);
+      mainWindow?.focus();
+    });
   }
 
   mainWindow.on("closed", () => {
@@ -242,7 +327,7 @@ function createWindow(): void {
 // ── IPC handlers ───────────────────────────────────────────────────────────
 
 /** Renderer asks for the sidecar base URL */
-ipcMain.handle("sidecar:url", () => `http://127.0.0.1:${SIDECAR_PORT}`);
+ipcMain.handle("sidecar:url", () => `http://127.0.0.1:${sidecarPort}`);
 
 /** Renderer asks for the app data directory (for DB file path display) */
 ipcMain.handle("app:userData", () => app.getPath("userData"));
@@ -257,8 +342,8 @@ ipcMain.handle("system:power", (_event, action: "restart" | "shutdown") => {
     throw new Error("Unsupported workstation power action.");
   }
   const args = action === "restart"
-    ? ["/r", "/t", "5", "/c", "PETC Desktop requested a restart"]
-    : ["/s", "/t", "5", "/c", "PETC Desktop requested shutdown"];
+    ? ["/r", "/t", "5", "/c", "DIGIFLASH requested a restart"]
+    : ["/s", "/t", "5", "/c", "DIGIFLASH requested shutdown"];
   const shutdown = spawn("shutdown.exe", args, { detached: true, stdio: "ignore" });
   shutdown.unref();
   return { scheduled: true };
@@ -288,6 +373,22 @@ ipcMain.handle("commissioning:import", async () => {
       imported: false,
       message: error instanceof Error ? error.message : String(error),
     };
+  }
+});
+
+/** Import a portal-generated one-time unlock key without writing it to disk. */
+ipcMain.handle("hardware-lock:import-key", async () => {
+  try {
+    const key = await chooseHardwareUnlockKeyFile();
+    return key ? { imported: true, ...key } : { imported: false, message: "Import cancelled." };
+  } catch (error) {
+    log.warn("Hardware unlock-key import failed", error);
+    return { imported: false, message: error instanceof Error ? error.message : String(error) };
+  } finally {
+    // Native dialogs can return focus with a browser visual zoom adjustment on
+    // some Windows touch/display drivers. Restore the fixed workstation scale.
+    mainWindow?.webContents.setZoomFactor(WORKSTATION_ZOOM_FACTOR);
+    mainWindow?.focus();
   }
 });
 
@@ -333,6 +434,7 @@ app.whenReady().then(async () => {
     return;
   }
 
+  sidecarPort = await allocateSidecarPort();
   spawnSidecar();
   createWindow();
 

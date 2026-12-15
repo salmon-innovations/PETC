@@ -572,7 +572,9 @@ class SubmissionReconciler:
                 certificate_no=status.certificate_no,
                 payload=payload,
                 issued_at=now,
-                or_no=status.or_no,
+                # A Step 4 receipt number is center-issued and takes
+                # precedence over an LTMS placeholder/reference number.
+                or_no=payload.get("orNo") or status.or_no,
                 dermalog_token=status.dermalog_token,
                 valid_from=status.valid_from,
                 valid_until=status.valid_until,

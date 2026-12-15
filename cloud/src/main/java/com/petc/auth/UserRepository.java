@@ -15,4 +15,11 @@ public interface UserRepository extends JpaRepository<User, UUID> {
             WHERE u.email = :email AND t.slug = :slug
             """)
     Optional<User> findByEmailAndTenantSlug(@Param("email") String email, @Param("slug") String slug);
+
+    /**
+     * Tenant is an association on {@link User}, not a scalar tenantId field.
+     * The underscore explicitly traverses the association so Spring Data can
+     * validate this derived query while constructing the repository bean.
+     */
+    Optional<User> findByEmailAndTenant_Id(String email, UUID tenantId);
 }

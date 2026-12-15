@@ -3,10 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <!-- CSP: only allow requests to 127.0.0.1 (sidecar) and same origin -->
+    <!-- The Electron main process allocates a free localhost port for each
+         sidecar instance.  Keep access local-only, while allowing that port
+         to differ from the development default (8765). -->
     <meta http-equiv="Content-Security-Policy"
-          content="default-src 'self'; connect-src 'self' http://127.0.0.1:8765; img-src 'self' data: blob: http://127.0.0.1:8765; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src 'self' http://127.0.0.1:8765;" />
-    <title>PETC — Emission Testing</title>
+          content="default-src 'self'; connect-src 'self' http://127.0.0.1:*; img-src 'self' data: blob: http://127.0.0.1:*; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-src 'self' http://127.0.0.1:*;" />
+    <title>DIGIFLASH — Emission Testing</title>
   </head>
   <body>
     <div id="root"></div>

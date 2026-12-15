@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import type { EmissionTest } from "../types";
+import RunTestPage from "./test/RunTestPage";
 
 const { lookupVehicle } = vi.hoisted(() => ({ lookupVehicle: vi.fn() }));
 
@@ -49,24 +50,31 @@ afterEach(() => {
   lookupVehicle.mockReset();
 });
 
-it.each([undefined, "true"])("gates lookup while entering a plate (flag %s)", async (flag) => {
-  vi.stubEnv("VITE_VEHICLE_REGISTRY_LOOKUP_ENABLED", flag);
+it("does not look up a plate while registry lookup is disabled", () => {
   lookupVehicle.mockResolvedValue({ found: true, vehicle: { make: "TOYOTA" } });
-  const { default: RunTestPage } = await import("./test/RunTestPage");
   renderPage(<RunTestPage />);
 
   fireEvent.change(screen.getByLabelText("License Plate Number"), {
     target: { value: testRecord.plateNumber },
   });
 
-  if (flag === "true") {
-    expect(await screen.findByText("Registry Verified")).toBeInTheDocument();
-    expect(lookupVehicle).toHaveBeenCalledWith(testRecord.plateNumber);
-  } else {
-    expect(lookupVehicle).not.toHaveBeenCalled();
-    expect(screen.queryByText("Vehicle")).not.toBeInTheDocument();
-    expect(screen.queryByText("Registry Verified")).not.toBeInTheDocument();
-  }
+  expect(lookupVehicle).not.toHaveBeenCalled();
+  expect(screen.queryByText("Vehicle")).not.toBeInTheDocument();
+  expect(screen.queryByText("Registry Verified")).not.toBeInTheDocument();
+});
+
+it("looks up a plate while registry lookup is enabled", async () => {
+  vi.stubEnv("VITE_VEHICLE_REGISTRY_LOOKUP_ENABLED", "true");
+  lookupVehicle.mockResolvedValue({ found: true, vehicle: { make: "TOYOTA" } });
+  const { default: LookupEnabledRunTestPage } = await import("./test/RunTestPage");
+  renderPage(<LookupEnabledRunTestPage />);
+
+  fireEvent.change(screen.getByLabelText("License Plate Number"), {
+    target: { value: testRecord.plateNumber },
+  });
+
+  expect(await screen.findByText("Registry Verified")).toBeInTheDocument();
+  expect(lookupVehicle).toHaveBeenCalledWith(testRecord.plateNumber);
 });
 
 it("accepts manually entered vehicle and owner details with lookup disabled", async () => {
@@ -87,7 +95,7 @@ it("accepts manually entered vehicle and owner details with lookup disabled", as
     fireEvent.change(input, { target: { value: "MANUAL" } });
   }
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  for (const field of ["Last Name", "First Name", "Street Address", "City / Municipality"]) {
+  for (const field of ["Last Name", "First Name", "Street Name", "City / Municipality"]) {
     const input = await screen.findByLabelText(field);
     expect(input).toHaveValue("");
     fireEvent.change(input, { target: { value: "MANUAL" } });

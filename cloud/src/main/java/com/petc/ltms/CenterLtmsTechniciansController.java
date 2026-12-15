@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.time.LocalDate;
 import java.util.List;
 
-/** Read-only directory for a commissioned workstation; TESDA numbers stay cloud-only. */
+/** Read-only directory for a commissioned workstation. */
 @RestController
 public class CenterLtmsTechniciansController {
     private final CenterKeyValidator keys;
@@ -23,8 +23,8 @@ public class CenterLtmsTechniciansController {
     public List<TechnicianOption> mine(@RequestHeader("X-Center-Key") String centerKey) {
         var center = keys.validateContext(centerKey);
         return technicians.list(center.tenantId(), true).stream()
-                .map(t -> new TechnicianOption(t.id(), t.fullName(), t.tesdaExpDate())).toList();
+                .map(t -> new TechnicianOption(t.id(), t.fullName(), t.tesdaAccrNo(), t.tesdaExpDate())).toList();
     }
 
-    public record TechnicianOption(String id, String fullName, LocalDate tesdaExpDate) { }
+    public record TechnicianOption(String id, String fullName, String tesdaCertNo, LocalDate tesdaExpDate) { }
 }

@@ -3,6 +3,7 @@ package com.petc.auth;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import com.petc.ingest.CenterKeyValidator;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -11,9 +12,11 @@ import org.springframework.web.bind.annotation.*;
 public class AuthController {
 
     private final AuthService authService;
+    private final CenterKeyValidator centerKeyValidator;
 
-    public AuthController(AuthService authService) {
+    public AuthController(AuthService authService, CenterKeyValidator centerKeyValidator) {
         this.authService = authService;
+        this.centerKeyValidator = centerKeyValidator;
     }
 
     /**
@@ -32,6 +35,16 @@ public class AuthController {
             return ResponseEntity.ok(authService.loginSuperAdmin(req.email(), req.password()));
         }
         return ResponseEntity.ok(authService.login(req.email(), req.password(), req.tenantSlug()));
+    }
+
+    /** Authenticates a cloud-created center user on its commissioned desktop. */
+    @PostMapping("/desktop-login")
+    public ResponseEntity<TokenResponse> desktopLogin(
+            @RequestHeader("X-Center-Key") String centerKey,
+            @Valid @RequestBody DesktopLoginRequest req
+    ) {
+        var center = centerKeyValidator.validateContext(centerKey);
+        return ResponseEntity.ok(authService.loginForDesktop(req.email(), req.password(), center.tenantId()));
     }
 
     @PostMapping("/refresh")
@@ -54,6 +67,8 @@ public class AuthController {
     ) {}
 
     record RefreshRequest(@NotBlank String refreshToken) {}
+
+    record DesktopLoginRequest(@NotBlank @Email String email, @NotBlank String password) {}
 
     /** tenantId is null for super admins, who are not tenant-scoped. */
     record TokenResponse(String accessToken, String refreshToken, UserSummary user) {}
