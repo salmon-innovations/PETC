@@ -2,15 +2,29 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { EmissionTest } from "../types";
 import RunTestPage from "./test/RunTestPage";
 
-const { lookupVehicle } = vi.hoisted(() => ({ lookupVehicle: vi.fn() }));
+const { lookupVehicle, getAddressProvinces, getAddressCities, getAddressBarangays } = vi.hoisted(() => ({
+  lookupVehicle: vi.fn(),
+  getAddressProvinces: vi.fn(),
+  getAddressCities: vi.fn(),
+  getAddressBarangays: vi.fn(),
+}));
 
 vi.mock("../api/sidecarClient", async (importOriginal) => {
   const api = await importOriginal<typeof import("../api/sidecarClient")>();
-  return { ...api, sidecarClient: { ...api.sidecarClient, lookupVehicle } };
+  return {
+    ...api,
+    sidecarClient: {
+      ...api.sidecarClient,
+      lookupVehicle,
+      getAddressProvinces,
+      getAddressCities,
+      getAddressBarangays,
+    },
+  };
 });
 
 const testRecord: EmissionTest = {
@@ -26,6 +40,13 @@ const testRecord: EmissionTest = {
   submissionId: null,
   photoCount: 0,
 };
+
+beforeEach(() => {
+  // Most tests exercise manual entry when the directory is offline.
+  getAddressProvinces.mockRejectedValue(new Error("address directory unavailable"));
+  getAddressCities.mockRejectedValue(new Error("address directory unavailable"));
+  getAddressBarangays.mockRejectedValue(new Error("address directory unavailable"));
+});
 
 function renderPage(page: ReactNode, path = "/") {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
@@ -48,6 +69,9 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.resetModules();
   lookupVehicle.mockReset();
+  getAddressProvinces.mockReset();
+  getAddressCities.mockReset();
+  getAddressBarangays.mockReset();
 });
 
 it("does not look up a plate while registry lookup is disabled", () => {
@@ -95,10 +119,12 @@ it("accepts manually entered vehicle and owner details with lookup disabled", as
     fireEvent.change(input, { target: { value: "MANUAL" } });
   }
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  for (const field of ["Last Name", "First Name", "Street Name", "City / Municipality"]) {
+  for (const field of [
+    "Last Name", "First Name", "Street Name", "Province", "City / Municipality", "Barangay", "Zip Code",
+  ]) {
     const input = await screen.findByLabelText(field);
     expect(input).toHaveValue("");
-    fireEvent.change(input, { target: { value: "MANUAL" } });
+    fireEvent.change(input, { target: { value: field === "Zip Code" ? "3019" : "MANUAL" } });
   }
   expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
 });
@@ -135,4 +161,27 @@ it("fills vehicle and owner details and allows a re-query when lookup is enabled
   await waitFor(() => expect(lookupVehicle).toHaveBeenCalledTimes(2));
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   expect(await screen.findByLabelText("First Name")).toHaveValue("ANA");
+});
+
+it("uses uppercase address selectors, loads barangays, and fills Guiguinto ZIP", async () => {
+  vi.stubEnv("VITE_VEHICLE_REGISTRY_LOOKUP_ENABLED", undefined);
+  getAddressProvinces.mockResolvedValue([{ code: "031400000", name: "Bulacan" }]);
+  getAddressCities.mockResolvedValue([{ code: "031409000", name: "Guiguinto" }]);
+  getAddressBarangays.mockResolvedValue([{ code: "031409001", name: "Tabe" }]);
+  const { default: LtmsUploadPage } = await import("./upload/LtmsUploadPage");
+  renderPage(<LtmsUploadPage />, `/?testId=${testRecord.id}`);
+
+  for (const field of ["MV File No", "Engine No", "Chassis No", "Make", "Series"]) {
+    fireEvent.change(await screen.findByLabelText(field), { target: { value: "manual" } });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  await screen.findByLabelText("Province");
+
+  fireEvent.change(screen.getByLabelText("Province"), { target: { value: "BULACAN" } });
+  await waitFor(() => expect(getAddressCities).toHaveBeenCalledWith("031400000"));
+  fireEvent.change(screen.getByLabelText("City / Municipality"), { target: { value: "GUIGUINTO" } });
+  await waitFor(() => expect(getAddressBarangays).toHaveBeenCalledWith("031409000"));
+  expect(screen.getByLabelText("Zip Code")).toHaveValue("3015");
+  fireEvent.change(screen.getByLabelText("Barangay"), { target: { value: "TABE" } });
+  expect(screen.getByLabelText("Barangay")).toHaveValue("TABE");
 });

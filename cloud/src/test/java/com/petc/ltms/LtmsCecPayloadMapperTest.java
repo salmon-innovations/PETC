@@ -59,6 +59,26 @@ class LtmsCecPayloadMapperTest {
     }
 
     @Test
+    void retainsTheCompleteOwnerAddressWithoutDuplicatingTheCity() throws Exception {
+        JsonNode payload = payloadMapper.map(canonical("""
+                {
+                  "testDatetime": "2026-08-11T08:30:45+08:00",
+                  "inspection": { "purpose": "FOR_RENEWAL" },
+                  "vehicle": { "mvNo": "MV", "engineNo": "ENGINE", "chassisNo": "CHASSIS", "fuelType": "GAS" },
+                  "owner": {
+                    "ownerType": "INDIVIDUAL", "firstName": "Ana", "lastName": "Santos",
+                    "address": "618, Bernabe St, Tabe, Guiguinto, Bulacan",
+                    "city": "Guiguinto"
+                  },
+                  "technician": { "technicianName": "Tech" }, "readings": {}
+                }
+                """), "CEC-ADDRESS").payload();
+
+        assertThat(payload.at("/owner/address").asText())
+                .isEqualTo("618, BERNABE ST, TABE, GUIGUINTO, BULACAN");
+    }
+
+    @Test
     void mapsMotorcycleToGasAndDieselToOpacityWithNonApplicableReadingsNull() throws Exception {
         JsonNode motorcycle = payloadMapper.map(canonical("""
                 {

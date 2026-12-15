@@ -87,8 +87,9 @@ public final class LtmsCecPayloadMapper {
             putText(target, "middle_name", text(source, "middleName"));
         }
         String address = required(text(source, "address"), "owner.address");
-        String city = text(source, "city");
-        target.put("address", blank(city) ? address : address + ", " + city);
+        // LTMS validates this field as case-sensitive uppercase. Keep the
+        // complete desktop address intact, but normalize it at this boundary.
+        target.put("address", address.toUpperCase(Locale.ROOT));
         return target;
     }
 

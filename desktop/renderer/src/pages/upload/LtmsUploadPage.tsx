@@ -528,12 +528,12 @@ function VehicleStep({ vehicle, lookup, isInitialRegistration, lookupEnabled, on
       )}
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-5">
         <TextField label="Plate No" value={vehicle.plateNo} onChange={(value) => set("plateNo", value.toUpperCase())} />
-        <TextField label="MV File No" value={vehicle.mvNo} onChange={(value) => set("mvNo", value)} badge={badgeFor("mvNo", vehicle.mvNo, lookup?.vehicle?.mvNo)} />
-        <TextField label="Engine No" value={vehicle.engineNo} onChange={(value) => set("engineNo", value)} badge={badgeFor("engineNo", vehicle.engineNo, lookup?.vehicle?.engineNo)} />
-        <TextField label="Chassis No" value={vehicle.chassisNo} onChange={(value) => set("chassisNo", value)} badge={badgeFor("chassisNo", vehicle.chassisNo, lookup?.vehicle?.chassisNo)} />
+        <TextField label="MV File No" value={vehicle.mvNo} onChange={(value) => set("mvNo", value.toUpperCase())} badge={badgeFor("mvNo", vehicle.mvNo, lookup?.vehicle?.mvNo)} />
+        <TextField label="Engine No" value={vehicle.engineNo} onChange={(value) => set("engineNo", value.toUpperCase())} badge={badgeFor("engineNo", vehicle.engineNo, lookup?.vehicle?.engineNo)} />
+        <TextField label="Chassis No" value={vehicle.chassisNo} onChange={(value) => set("chassisNo", value.toUpperCase())} badge={badgeFor("chassisNo", vehicle.chassisNo, lookup?.vehicle?.chassisNo)} />
         <SelectField label="OR Type" value={vehicle.orType} options={["MVRR", "MVRS"]} onChange={(value) => set("orType", value)} badge={badgeFor("orType", vehicle.orType, lookup?.vehicle?.orType)} />
         <TextField label="CR Date" type="date" value={vehicle.crDate} onChange={(value) => set("crDate", value)} badge={badgeFor("crDate", vehicle.crDate, lookup?.vehicle?.crDate)} />
-        <TextField label="CR No" value={vehicle.crNo} onChange={(value) => set("crNo", value)} badge={badgeFor("crNo", vehicle.crNo, lookup?.vehicle?.crNo)} />
+        <TextField label="CR No" value={vehicle.crNo} onChange={(value) => set("crNo", value.toUpperCase())} badge={badgeFor("crNo", vehicle.crNo, lookup?.vehicle?.crNo)} />
         <SelectField label="District Office" value={vehicle.districtOffice} options={["1368 - PASAY CITY DISTRICT OFFICE", "1301 - QUEZON CITY DISTRICT OFFICE", "1401 - MAKATI DISTRICT OFFICE"]} onChange={(value) => set("districtOffice", value)} badge={badgeFor("districtOffice", vehicle.districtOffice, lookup?.vehicle?.districtOffice)} />
         <TextField label="Make" value={vehicle.make} onChange={(value) => set("make", value.toUpperCase())} badge={badgeFor("make", vehicle.make, lookup?.vehicle?.make)} />
         <TextField label="Series" value={vehicle.series} onChange={(value) => set("series", value.toUpperCase())} badge={badgeFor("series", vehicle.series, lookup?.vehicle?.series)} />
@@ -561,6 +561,24 @@ function formatOwnerAddress(owner: OwnerForm): string {
     .map((value) => (value ?? "").trim()).filter(Boolean).join(", ");
 }
 
+const BULACAN_CITY_ZIP_CODES: Record<string, string> = {
+  "ANGAT": "3012", "BALAGTAS": "3016", "BALIUAG": "3006", "BOCAUE": "3018",
+  "BULAKAN": "3017", "BUSTOS": "3007", "CALUMPIT": "3003", "DOÑA REMEDIOS TRINIDAD": "3009",
+  "GUIGUINTO": "3015", "HAGONOY": "3002", "MALOLOS": "3000", "MARILAO": "3019",
+  "MEYCAUAYAN": "3020", "NORZAGARAY": "3013", "OBANDO": "3021", "PANDI": "3014",
+  "PAOMBONG": "3001", "PLARIDEL": "3004", "PULILAN": "3005", "SAN ILDEFONSO": "3010",
+  "SAN JOSE DEL MONTE": "3023", "SANTA MARIA": "3022",
+};
+
+function displayAddressName(name: string): string {
+  return name.trim().toUpperCase();
+}
+
+function zipForCity(city: string): string {
+  const normalized = displayAddressName(city).replace(/^CITY OF\s+/, "");
+  return BULACAN_CITY_ZIP_CODES[normalized] ?? CITY_ZIP_CODES[normalized] ?? "";
+}
+
 function OwnerStep({ owner, onChange, onBack, onNext }: {
   owner: OwnerForm;
   onChange: (owner: OwnerForm) => void;
@@ -582,8 +600,8 @@ function OwnerStep({ owner, onChange, onBack, onNext }: {
     onChange({ ...next, address: formatOwnerAddress(next) });
   };
   const selectProvince = (province: string) => {
-    const selected = provinces.find((item) => item.name === province);
-    updateAddress({ province, city: "", barangay: "", zipCode: "" });
+    const selected = provinces.find((item) => displayAddressName(item.name) === province);
+    updateAddress({ province: displayAddressName(province), city: "", barangay: "", zipCode: "" });
     setCities([]); setBarangays([]);
     if (!selected) return;
     sidecarClient.getAddressCities(selected.code)
@@ -591,8 +609,8 @@ function OwnerStep({ owner, onChange, onBack, onNext }: {
       .catch(() => setAddressDirectoryError(true));
   };
   const selectCity = (city: string) => {
-    const selected = cities.find((item) => item.name === city);
-    updateAddress({ city, barangay: "", zipCode: CITY_ZIP_CODES[city.toUpperCase()] ?? "" });
+    const selected = cities.find((item) => displayAddressName(item.name) === city);
+    updateAddress({ city: displayAddressName(city), barangay: "", zipCode: zipForCity(city) });
     setBarangays([]);
     if (!selected) return;
     sidecarClient.getAddressBarangays(selected.code)
@@ -600,8 +618,8 @@ function OwnerStep({ owner, onChange, onBack, onNext }: {
       .catch(() => setAddressDirectoryError(true));
   };
   const valid = owner.ownerType === "ORGANIZATION"
-    ? owner.organization && owner.address && owner.city
-    : owner.lastName && owner.firstName && owner.address && owner.city;
+    ? owner.organization && owner.address && owner.province && owner.city && owner.barangay && owner.zipCode
+    : owner.lastName && owner.firstName && owner.address && owner.province && owner.city && owner.barangay && owner.zipCode;
 
   return (
     <section className="bg-white rounded-3xl border border-slate-200/90 shadow-sm p-7 space-y-6">
@@ -623,17 +641,17 @@ function OwnerStep({ owner, onChange, onBack, onNext }: {
         {addressDirectoryError ? (
           <TextField label="Province" value={owner.province} onChange={(province) => updateAddress({ province: province.toUpperCase() })} />
         ) : (
-          <SelectField label="Province" value={owner.province} options={provinces.map((item) => item.name)} onChange={selectProvince} />
+          <SelectField label="Province" value={owner.province} options={provinces.map((item) => displayAddressName(item.name))} onChange={selectProvince} />
         )}
         {addressDirectoryError ? (
           <TextField label="City / Municipality" value={owner.city} onChange={(city) => updateAddress({ city: city.toUpperCase() })} />
         ) : (
-          <SelectField label="City / Municipality" value={owner.city} options={cities.map((item) => item.name)} onChange={selectCity} />
+          <SelectField label="City / Municipality" value={owner.city} options={cities.map((item) => displayAddressName(item.name))} onChange={selectCity} />
         )}
         {addressDirectoryError ? (
           <TextField label="Barangay" value={owner.barangay} onChange={(barangay) => updateAddress({ barangay: barangay.toUpperCase() })} />
         ) : (
-          <SelectField label="Barangay" value={owner.barangay} options={barangays.map((item) => item.name)} onChange={(barangay) => updateAddress({ barangay: barangay.toUpperCase() })} />
+          <SelectField label="Barangay" value={owner.barangay} options={barangays.map((item) => displayAddressName(item.name))} onChange={(barangay) => updateAddress({ barangay: displayAddressName(barangay) })} />
         )}
         <TextField label="Zip Code" value={owner.zipCode} onChange={(value) => updateAddress({ zipCode: value.replace(/\D/g, "").slice(0, 4) })} />
       </div>
