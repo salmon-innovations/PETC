@@ -253,7 +253,10 @@ jobs:
           Pop-Location
           Push-Location desktop
           npm ci
-          npm version "0.1.${{ github.run_number }}" --no-git-tag-version
+          $releaseVersion = "0.1.${{ github.run_number }}"
+          if ((node -p "require('./package.json').version") -ne $releaseVersion) {
+            npm version $releaseVersion --no-git-tag-version
+          }
           npm run build
           npx electron-builder --config installer/electron-builder.yml --win nsis --x64 --publish never
           Pop-Location
@@ -307,7 +310,10 @@ jobs:
           npm ci
           cd ..
           npm ci
-          npm version "0.1.${{ github.run_number }}" --no-git-tag-version
+          release_version="0.1.${{ github.run_number }}"
+          if [ "$(node -p "require('./package.json').version")" != "$release_version" ]; then
+            npm version "$release_version" --no-git-tag-version
+          fi
           npm run build
           npx electron-builder --config installer/electron-builder.yml --mac dmg zip --arm64 --publish never
       - name: Upload macOS release
