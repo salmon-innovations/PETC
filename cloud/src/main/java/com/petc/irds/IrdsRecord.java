@@ -11,7 +11,7 @@ import java.util.Set;
  * this class deliberately does not substitute missing measurements or timestamps. */
 public final class IrdsRecord {
     static final Map<String, Integer> STRINGS = Map.ofEntries(
-            Map.entry("cec_number", 15), Map.entry("plate_no", 7), Map.entry("mv_file_no", 15),
+            Map.entry("cec_number", 20), Map.entry("plate_no", 7), Map.entry("mv_file_no", 15),
             Map.entry("mv_owner", 50), Map.entry("address", 100), Map.entry("make", 50),
             Map.entry("mv_type", 50), Map.entry("year_model", 6), Map.entry("color", 10),
             Map.entry("petc_name", 100), Map.entry("petc_code", 8), Map.entry("fuel_type", 10),

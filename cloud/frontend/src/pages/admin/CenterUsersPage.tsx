@@ -20,6 +20,7 @@ interface CenterUser {
   active: boolean;
   roles: Role[];
   createdAt: string;
+  lastLoginAt: string | null;
 }
 
 interface CenterUsersResponse { eligible: boolean; users: CenterUser[]; }
@@ -36,6 +37,12 @@ const roles: Array<{ value: Role; label: string }> = [
   { value: "manager", label: "Manager" },
   { value: "tenant_admin", label: "Center administrator" },
 ];
+
+function lastLoginLabel(value: string | null): string {
+  if (!value) return "Never";
+  const timestamp = new Date(value);
+  return Number.isNaN(timestamp.getTime()) ? "Unavailable" : timestamp.toLocaleString();
+}
 
 export default function CenterUsersPage() {
   const qc = useQueryClient();
@@ -198,19 +205,20 @@ export default function CenterUsersPage() {
           {error && <p className="text-xs sm:text-sm font-bold text-red-600">{error}</p>}
 
           <div className="overflow-x-auto rounded-xl border border-slate-200">
-            <table className="w-full text-sm min-w-[560px]">
+            <table className="w-full text-sm min-w-[680px]">
               <thead className="bg-slate-50 border-b border-slate-200 text-left text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
                 <tr>
                   <th className="px-4 py-3">User</th>
                   <th className="px-4 py-3">Role</th>
                   <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Last login</th>
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {isFetching ? (
                   <tr>
-                    <td className="px-4 py-6 text-center text-slate-400 text-xs font-semibold" colSpan={4}>
+                    <td className="px-4 py-6 text-center text-slate-400 text-xs font-semibold" colSpan={5}>
                       Loading users…
                     </td>
                   </tr>
@@ -220,6 +228,9 @@ export default function CenterUsersPage() {
                       <td className="px-4 py-3">
                         <div className="font-bold text-slate-900">{user.fullName}</div>
                         <div className="text-xs text-slate-500">{user.email}</div>
+                      </td>
+                      <td className="px-4 py-3 text-xs font-semibold text-slate-600 whitespace-nowrap">
+                        {lastLoginLabel(user.lastLoginAt)}
                       </td>
                       <td className="px-4 py-3">
                         <select

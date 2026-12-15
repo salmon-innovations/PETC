@@ -38,7 +38,7 @@ const profileSchema = z.object({
 const passwordSchema = z
   .object({
     currentPassword: z.string().min(1, "Current password is required"),
-    newPassword: z.string().min(8, "New password must be at least 8 characters"),
+    newPassword: z.string().min(12, "New password must be at least 12 characters"),
     confirmPassword: z.string().min(1, "Please confirm your new password"),
   })
   .refine((d) => d.newPassword === d.confirmPassword, {
@@ -529,7 +529,7 @@ export default function ProfilePage() {
                         </div>
                         <div>
                           <h3 className="text-sm font-black text-slate-900">Change Password</h3>
-                          <p className="text-xs text-slate-500 font-medium">Minimum 8 characters required</p>
+                          <p className="text-xs text-slate-500 font-medium">Minimum 12 characters required</p>
                         </div>
                       </div>
                       <div className="p-6">
@@ -583,7 +583,7 @@ export default function ProfilePage() {
                                 {...regPw("newPassword")}
                                 id="newPassword"
                                 type={showNew ? "text" : "password"}
-                                placeholder="Minimum 8 characters"
+                                placeholder="Minimum 12 characters"
                                 className={inputClsGreen}
                               />
                               <button
@@ -663,7 +663,7 @@ export default function ProfilePage() {
                       </div>
                       <ul className="space-y-1.5 text-xs font-medium text-blue-700/80">
                         {[
-                          "Use at least 8 characters",
+                          "Use at least 12 characters",
                           "Mix uppercase and lowercase letters",
                           "Include numbers and symbols",
                           "Avoid easy-to-guess words",

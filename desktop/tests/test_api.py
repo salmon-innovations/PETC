@@ -10,6 +10,7 @@ from fastapi import HTTPException
 
 from petc.api.server import (
     _canonical_submission_payload,
+    _send_cec_pdf_to_default_printer,
     _zero_fill_diesel_readings,
     _validate_machine_readings,
     _validate_readings_for_do,
@@ -62,6 +63,20 @@ def test_health(client):
     assert r.json()["status"] == "ok"
 
 
+def test_cec_pdf_print_uses_windows_default_printer(monkeypatch, tmp_path):
+    from petc.api import server
+
+    pdf_path = tmp_path / "cec.pdf"
+    pdf_path.write_bytes(b"%PDF-test")
+    printed: list[tuple[str, str]] = []
+    monkeypatch.setattr(server.os, "name", "nt")
+    monkeypatch.setattr(server.os, "startfile", lambda path, operation: printed.append((path, operation)), raising=False)
+
+    _send_cec_pdf_to_default_printer(pdf_path)
+
+    assert printed == [(str(pdf_path), "print")]
+
+
 def test_profile_update_requires_own_session(client):
     from petc.db.models import User
     from petc.db.session import SessionLocal
@@ -81,6 +96,38 @@ def test_profile_update_requires_own_session(client):
     assert response.json()["id"] == "profile-a"
     with SessionLocal() as session:
         assert session.get(User, "profile-b").full_name == "B"
+
+
+def test_cloud_profile_update_does_not_require_a_local_sqlite_user(client, monkeypatch):
+    from types import SimpleNamespace
+    from petc.api import server
+    from petc import cloud_client
+
+    class CloudProfileClient:
+        def update_desktop_profile(self, access_token, email, full_name):
+            assert access_token == "cloud-access-token"
+            assert email == "updated@example.com"
+            assert full_name == "Updated Operator"
+            return SimpleNamespace(
+                access_token="refreshed-cloud-access-token",
+                user={
+                    "id": "cloud-user", "email": email, "fullName": full_name,
+                    "role": "operator",
+                },
+            )
+
+    monkeypatch.setattr(server, "_uses_cloud_desktop_auth", lambda: True)
+    monkeypatch.setattr(cloud_client, "get_client", lambda: CloudProfileClient())
+    server._local_session_users["cloud-session"] = "cloud-user"
+    server._cloud_session_access_tokens["cloud-session"] = "cloud-access-token"
+
+    response = client.put("/auth/profile", json={
+        "email": "updated@example.com", "full_name": "Updated Operator",
+    }, headers={"Authorization": "Bearer cloud-session"})
+
+    assert response.status_code == 200
+    assert response.json()["email"] == "updated@example.com"
+    assert server._cloud_session_access_tokens["cloud-session"] == "refreshed-cloud-access-token"
 
 
 def test_commissioning_rejects_calls_without_electron_capability(client):

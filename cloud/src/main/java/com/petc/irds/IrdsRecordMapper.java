@@ -30,7 +30,7 @@ public final class IrdsRecordMapper {
     public IrdsRecord map(JsonNode payload, TrustedMetadata metadata, byte[] verifiedJpeg) {
         if (payload == null || !payload.isObject() || metadata == null) throw new IllegalArgumentException("Missing IRDS payload or metadata");
         if (!Long.valueOf(906).equals(metadata.itkey())) throw new IllegalArgumentException("IRDS itkey must be the approved ITP code 906");
-        if (metadata.cecNumber() == null || !metadata.cecNumber().matches("[0-9]{14}")) throw new IllegalArgumentException("IRDS CEC must be 14 digits");
+        if (metadata.cecNumber() == null || !metadata.cecNumber().matches("[0-9]{11,20}")) throw new IllegalArgumentException("IRDS CEC must contain the PETC prefix and a 1 to 10 digit OR number");
         var v = payload.path("vehicle"); var o = payload.path("owner"); var t = payload.path("technician");
         var r = payload.path("readings"); var result = payload.path("verdict");
         var row = new LinkedHashMap<String, Object>();

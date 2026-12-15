@@ -13,6 +13,7 @@ import {
   Car,
   WarningCircle,
   Check,
+  Printer,
 } from "@phosphor-icons/react";
 import { isLtmsNonterminalState, isLtmsSuccessState, sidecarClient, sidecarErrorMessage, type AddressDirectoryEntry, type LtmsSubmitResponse, type LtmsTechnicianOption, type VehicleLookupResponse } from "../../api/sidecarClient";
 import { useAuthStore } from "../../store/authStore";
@@ -706,7 +707,7 @@ function TechnicianStep({ technician, technicians, loading, error, onChange, onB
     const selected = technicians.find((item) => item.id === id);
     if (selected) onChange({ ...technician, technicianId: selected.id, technicianName: selected.fullName, tesdaCertNo: selected.tesdaCertNo, certificationNo: "" });
   };
-  const valid = technician.technicianId && technician.technicianName;
+  const valid = technician.technicianId && technician.technicianName && /^[0-9]{1,10}$/.test(technician.orNo);
 
   return (
     <section className="bg-white rounded-3xl border border-slate-200/90 shadow-sm p-7 space-y-6">
@@ -722,7 +723,9 @@ function TechnicianStep({ technician, technicians, loading, error, onChange, onB
         {!loading && !error && technicians.length === 0 && <p className="text-sm font-semibold text-amber-700">No active technician is configured for this center. Ask a Super Admin to add one in LTMS setup.</p>}
         <p className="text-xs text-slate-500">The TESDA credential comes from the selected cloud-approved technician and is printed on the CEC.</p>
       </div>
-      <TextField label="OR No." value={technician.orNo} onChange={(value) => onChange({ ...technician, orNo: value.toUpperCase() })} placeholder="Enter center-issued OR number" />
+      <TextField label="OR No." value={technician.orNo} onChange={(value) => onChange({ ...technician, orNo: value.replace(/\D/g, "").slice(0, 10) })} placeholder="1 to 10 digit center-issued OR number" />
+      {technician.orNo && !/^[0-9]{1,10}$/.test(technician.orNo) && <p className="text-sm font-semibold text-red-600">Enter an OR number using 1 to 10 digits.</p>}
+      <p className="text-xs text-slate-500">The CEC number uses the center prefix followed by this OR number.</p>
       <FooterNav nextDisabled={!valid} onBack={onBack} onNext={onNext} />
     </section>
   );
@@ -975,6 +978,11 @@ export function CecPreviewAndPrint({ submissionId, certificateNo, onDone }: {
   onDone: () => void;
 }) {
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const printMutation = useMutation({
+    mutationFn: () => sidecarClient.printCec(submissionId),
+    onSuccess: () => triggerAlert.success("CEC sent to printer", "The certificate was sent to the Windows default printer."),
+    onError: (error: unknown) => triggerAlert.error("CEC print failed", sidecarErrorMessage(error)),
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -995,6 +1003,15 @@ export function CecPreviewAndPrint({ submissionId, certificateNo, onDone }: {
         </div>
         <div className="flex items-center gap-2.5">
           <button
+            type="button"
+            onClick={() => printMutation.mutate()}
+            disabled={printMutation.isPending}
+            className="inline-flex items-center gap-2 rounded-2xl bg-blue-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60 min-h-[40px] cursor-pointer"
+          >
+            <Printer size={16} weight="bold" />
+            <span>{printMutation.isPending ? "Sending to printer…" : "Print CEC"}</span>
+          </button>
+          <button
             onClick={onDone}
             className="rounded-2xl border border-slate-300 bg-white px-5 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 min-h-[40px] cursor-pointer"
           >
@@ -1004,7 +1021,11 @@ export function CecPreviewAndPrint({ submissionId, certificateNo, onDone }: {
       </div>
       <div className="h-[70vh] bg-slate-100">
         {pdfUrl ? (
-          <iframe src={pdfUrl} title="CEC preview" className="w-full h-full border-0" />
+          <iframe
+            src={pdfUrl}
+            title="CEC preview"
+            className="pointer-events-none w-full h-full border-0"
+          />
         ) : (
           <div className="flex h-full items-center justify-center text-sm font-semibold text-slate-500">Loading Certificate PDF…</div>
         )}

@@ -160,6 +160,13 @@ class LtmsTechnician:
     tesda_exp_date: str
 
 
+@dataclass
+class DesktopLogin:
+    """Cloud identity plus the short-lived access token held only in memory."""
+    user: dict
+    access_token: str
+
+
 class CloudClient:
     """Thin HTTP client for the Digiflash cloud API."""
 
@@ -173,6 +180,10 @@ class CloudClient:
         from .hardware_lock import device_fingerprint
         self._headers = {"X-Center-Key": center_key, "X-PETC-Device-Id": device_fingerprint()}
         self._timeout = timeout
+
+    def _make_sync_client(self, **kwargs) -> httpx.Client:
+        """Kept as a seam for deterministic HTTP tests."""
+        return httpx.Client(**kwargs)
 
     # ── photos ────────────────────────────────────────────────────────────
 
@@ -202,9 +213,9 @@ class CloudClient:
             r = client.put(upload_url, content=data, headers={"Content-Type": content_type})
             r.raise_for_status()
 
-    def login_desktop_user(self, email: str, password: str) -> dict:
+    def login_desktop_user(self, email: str, password: str) -> DesktopLogin:
         """Authenticate a cloud-provisioned operator for this issued center key."""
-        with httpx.Client(timeout=self._timeout) as client:
+        with self._make_sync_client(timeout=self._timeout) as client:
             response = client.post(
                 f"{self._base}/api/auth/desktop-login",
                 headers=self._headers,
@@ -213,9 +224,46 @@ class CloudClient:
             response.raise_for_status()
             body = response.json()
         user = body.get("user")
-        if not isinstance(user, dict) or not all(user.get(field) for field in ("id", "email", "fullName", "role")):
+        access_token = body.get("accessToken")
+        if (
+            not isinstance(user, dict)
+            or not isinstance(access_token, str)
+            or not access_token
+            or not all(user.get(field) for field in ("id", "email", "fullName", "role"))
+        ):
             raise CloudUnavailableError("Cloud login response is incomplete")
-        return user
+        return DesktopLogin(user=user, access_token=access_token)
+
+    def update_desktop_profile(self, access_token: str, email: str, full_name: str) -> DesktopLogin:
+        """Update the signed-in cloud user; no cloud credential is written to SQLite."""
+        with self._make_sync_client(timeout=self._timeout) as client:
+            response = client.put(
+                f"{self._base}/api/auth/me",
+                headers=self._authenticated_headers(access_token),
+                json={"email": email, "fullName": full_name},
+            )
+            response.raise_for_status()
+            body = response.json()
+        user = body.get("user")
+        updated_access_token = body.get("accessToken")
+        if (
+            not isinstance(user, dict)
+            or not isinstance(updated_access_token, str)
+            or not updated_access_token
+            or not all(user.get(field) for field in ("id", "email", "fullName", "role"))
+        ):
+            raise CloudUnavailableError("Cloud profile response is incomplete")
+        return DesktopLogin(user=user, access_token=updated_access_token)
+
+    def change_desktop_password(self, access_token: str, current_password: str, new_password: str) -> None:
+        """Change the cloud password while keeping password hashes out of SQLite."""
+        with self._make_sync_client(timeout=self._timeout) as client:
+            response = client.post(
+                f"{self._base}/api/auth/me/change-password",
+                headers=self._authenticated_headers(access_token),
+                json={"currentPassword": current_password, "newPassword": new_password},
+            )
+            response.raise_for_status()
 
     # ── submissions ───────────────────────────────────────────────────────
 
@@ -382,6 +430,9 @@ class CloudClient:
             )
             r.raise_for_status()
             return r.json()
+
+    def _authenticated_headers(self, access_token: str) -> dict[str, str]:
+        return {**self._headers, "Authorization": f"Bearer {access_token}"}
 
     def _get(self, path: str):
         with httpx.Client(timeout=self._timeout) as client:

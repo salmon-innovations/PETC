@@ -20,7 +20,7 @@ class IrdsRecordTest {
         }
     }
     @Test void rejectsOversizedCecAndInvalidEvidence() {
-        var r = row(); r.put("cec_number", "1234567890123456");
+        var r = row(); r.put("cec_number", "123456789012345678901");
         assertThrows(IllegalArgumentException.class, () -> new IrdsRecord(r));
         r.put("cec_number", "123"); r.put("image", new byte[]{1,2,3,4});
         assertThrows(IllegalArgumentException.class, () -> new IrdsRecord(r));

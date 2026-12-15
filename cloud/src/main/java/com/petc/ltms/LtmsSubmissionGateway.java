@@ -57,7 +57,8 @@ public class LtmsSubmissionGateway {
         // Never trust a workstation-provided accreditation. Validate and add
         // the center record before a CEC is consumed or LTMS is contacted.
         JsonNode canonical = accreditationResolver.apply(tenantId, parse(canonicalPayloadJson));
-        var allocation = cecNumbers.allocateForSubmission(submissionId, tenantId, config.petcCode());
+        var allocation = cecNumbers.allocateForSubmission(
+                submissionId, tenantId, config.petcCode(), text(canonical, "orNo"));
         LtmsDtos.CecUploadRequest request = payloadMapper.map(canonical, allocation.cecNumber());
 
         return credentialsResolver.withCredentials(config, credentials -> {

@@ -26,6 +26,7 @@ import {
   Pulse,
 } from "@phosphor-icons/react";
 import { triggerAlert } from "../../store/alertStore";
+import { sidecarClient } from "../../api/sidecarClient";
 
 const schema = z.object({
   email: z.string().email("Please enter a valid email address"),
@@ -39,6 +40,7 @@ export default function LoginPage() {
   const location = useLocation();
   const [showPassword, setShowPassword] = useState(false);
   const [currentTime, setCurrentTime] = useState(new Date().toLocaleTimeString());
+  const [cloudAccountsRequired, setCloudAccountsRequired] = useState(false);
 
   // Real-time workstation clock
   useEffect(() => {
@@ -46,6 +48,18 @@ export default function LoginPage() {
       setCurrentTime(new Date().toLocaleTimeString());
     }, 1000);
     return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void sidecarClient.getStatus()
+      .then((status) => {
+        if (active) setCloudAccountsRequired(status.config.profile !== "dev");
+      })
+      .catch(() => {
+        // The sign-in request itself will show a connection error if needed.
+      });
+    return () => { active = false; };
   }, []);
 
   const {
@@ -70,10 +84,10 @@ export default function LoginPage() {
         navigate(params.get("diagnostics") === "1" ? "/settings" : "/test");
       }
     } catch (err: any) {
-      const message =
-        err?.response?.data?.detail ??
-        err?.message ??
-        "Invalid email or password. Please verify your credentials.";
+      const detail = err?.response?.data?.detail ?? err?.message;
+      const message = cloudAccountsRequired && err?.response?.status === 401
+        ? "Sign in with an active account created for this commissioned center. The operator@petc.local demo account is development-only."
+        : detail ?? "Invalid email or password. Please verify your credentials.";
       setError("root", { message });
       triggerAlert.error("Authentication Failed", message);
     }
@@ -355,7 +369,9 @@ export default function LoginPage() {
                       Operator Sign In
                     </h2>
                     <p className="text-xs sm:text-sm font-semibold text-slate-500 mt-1">
-                      Enter authorized credentials to unlock station
+                      {cloudAccountsRequired
+                        ? "Use an active operator account created for this center in the portal"
+                        : "Enter authorized credentials to unlock station"}
                     </p>
                   </div>
 

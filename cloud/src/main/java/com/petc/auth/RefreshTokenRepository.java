@@ -26,6 +26,11 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, UUID
     @Query("UPDATE RefreshToken r SET r.revoked = true WHERE r.id = :id")
     void revoke(@Param("id") UUID id);
 
+    /** A password change invalidates every long-lived sign-in for this user. */
+    @Modifying
+    @Query("UPDATE RefreshToken r SET r.revoked = true WHERE r.userId = :userId AND r.tenantId = :tenantId")
+    void revokeAllForUser(@Param("userId") UUID userId, @Param("tenantId") UUID tenantId);
+
     @Modifying
     @Query(value = """
             INSERT INTO refresh_tokens(user_id, tenant_id, token_hash, expires_at)

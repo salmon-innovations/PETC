@@ -29,7 +29,7 @@ The desktop SQLite database is the source of truth at the center, but production
 
 The cloud submits a CEC to LTMS, then queues the accepted record for a direct MySQL insert into IRDS. The private IRDS image is one JPEG containing four verification views; the emission admin and client see only the normal photo. IRDS uploads run from the cloud through the production NAT. The MySQL credential is read from AWS Secrets Manager, never from the desktop or this repository.
 
-For the Marilao pilot, the operator selected a 14-digit CEC format (year, five-digit PETC code, separator `0`, four-digit OR sequence). The IRDS mapping uses `itkey=906`, `authentication_no=906`, LTMS acceptance time for `date_time_validated`, `hc=0` and `co=0` for diesel, and `opacity=0` for gasoline. For the Cartesykj MQY-200, the six-run average K is carried in `opacity_pct` and sent as IRDS opacity. The physical Windows system-drive serial supplies `hddserial`; a missing serial or evidence image prevents live filing. Nullable fields without a verified source remain NULL.
+For the Marilao pilot, the CEC format is year, five-digit PETC code, separator `0`, then the manually entered center OR number. For example, PETC `3388` with OR `198567` produces `2026033880198567`. The IRDS mapping uses `itkey=906`, `authentication_no=906`, LTMS acceptance time for `date_time_validated`, `hc=0` and `co=0` for diesel, and `opacity=0` for gasoline. For the Cartesykj MQY-200, the six-run average K is carried in `opacity_pct` and sent as IRDS opacity. The physical Windows system-drive serial supplies `hddserial`; a missing serial or evidence image prevents live filing. Nullable fields without a verified source remain NULL.
 
 IRDS has a separate outbox state. A missing or invalid record requires action; an uncertain MySQL write requires manual reconciliation before any replay. Live LTMS and IRDS gates default off. Current production infrastructure values must be checked against the running ECS service before enabling them; see [infra/README.md](infra/README.md).
 
@@ -145,12 +145,18 @@ npm run build:electron
 npm run electron
 ```
 
-Sign in with the seeded mock operator:
+For local development only, sign in with the seeded mock operator:
 
 ```text
 Email:    operator@petc.local
 Password: password
 ```
+
+Do not use these credentials in a commissioned DIGIFLASH installation. A
+commissioned workstation signs in only with an active operator, manager, or
+cashier account created for that same center in the cloud portal. Center-user
+passwords must contain at least 12 characters and the account must be assigned
+to an active lane.
 
 ### Mock Plate Numbers
 

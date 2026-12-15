@@ -163,6 +163,9 @@ _gov: Optional[GovRegistryClient] = None
 _cloud_sync: Optional[CloudSyncPusher] = None
 _local_sessions: dict[str, str] = {}
 _local_session_users: dict[str, str] = {}
+# Cloud access tokens are held in sidecar process memory only.  They are never
+# returned to the renderer or copied into the local SQLite users table.
+_cloud_session_access_tokens: dict[str, str] = {}
 _analyzer_settings_lock = threading.RLock()
 
 
@@ -650,7 +653,7 @@ def login(req: LoginRequest) -> LoginResponse:
     if _uses_cloud_desktop_auth():
         from ..cloud_client import CloudUnavailableError, get_client
         try:
-            user = get_client().login_desktop_user(req.email, req.password)
+            cloud_login = get_client().login_desktop_user(req.email, req.password)
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == status.HTTP_401_UNAUTHORIZED:
                 raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid credentials") from exc
@@ -659,8 +662,10 @@ def login(req: LoginRequest) -> LoginResponse:
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Cloud sign-in is unavailable. Check the workstation connection.") from exc
 
         token = str(uuid.uuid4())
+        user = cloud_login.user
         _local_sessions[token] = str(user["role"])
         _local_session_users[token] = str(user["id"])
+        _cloud_session_access_tokens[token] = cloud_login.access_token
         return LoginResponse(token=token, user={
             "id": user["id"], "email": user["email"], "fullName": user["fullName"],
             "role": user["role"], "tesdaCertNo": None, "certificationNo": None,
@@ -702,7 +707,41 @@ def login(req: LoginRequest) -> LoginResponse:
 
 
 @app.put("/auth/profile")
-def update_profile(req: UpdateProfileRequest, user_id: str = Depends(_require_profile_user)) -> dict:
+def update_profile(
+    req: UpdateProfileRequest,
+    authorization: str = Header(default=""),
+    user_id: str = Depends(_require_profile_user),
+) -> dict:
+    if _uses_cloud_desktop_auth():
+        from ..cloud_client import CloudUnavailableError, get_client
+        token = authorization.removeprefix("Bearer ").strip()
+        cloud_access_token = _cloud_session_access_tokens.get(token)
+        if not cloud_access_token:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Sign in again to update your profile")
+        try:
+            cloud_login = get_client().update_desktop_profile(
+                cloud_access_token, req.email, req.full_name
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == status.HTTP_401_UNAUTHORIZED:
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Sign in again to update your profile") from exc
+            if exc.response.status_code in (status.HTTP_400_BAD_REQUEST, status.HTTP_409_CONFLICT):
+                try:
+                    detail = exc.response.json().get("detail") or "Unable to update profile"
+                except ValueError:
+                    detail = "Unable to update profile"
+                raise HTTPException(exc.response.status_code, detail) from exc
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Cloud profile update is unavailable. Try again shortly.") from exc
+        except CloudUnavailableError as exc:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Cloud profile update is unavailable. Check the workstation connection.") from exc
+
+        user = cloud_login.user
+        _cloud_session_access_tokens[token] = cloud_login.access_token
+        return {
+            "id": user["id"], "email": user["email"], "fullName": user["fullName"],
+            "role": user["role"], "tesdaCertNo": None, "certificationNo": None,
+        }
+
     from ..db.session import SessionLocal
     from ..db.models import User
 
@@ -732,7 +771,39 @@ def update_profile(req: UpdateProfileRequest, user_id: str = Depends(_require_pr
 
 
 @app.post("/auth/change-password")
-def change_password(req: ChangePasswordRequest, user_id: str = Depends(_require_profile_user)) -> dict:
+def change_password(
+    req: ChangePasswordRequest,
+    authorization: str = Header(default=""),
+    user_id: str = Depends(_require_profile_user),
+) -> dict:
+    if _uses_cloud_desktop_auth():
+        from ..cloud_client import CloudUnavailableError, get_client
+        token = authorization.removeprefix("Bearer ").strip()
+        cloud_access_token = _cloud_session_access_tokens.get(token)
+        if not cloud_access_token:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Sign in again to change your password")
+        try:
+            get_client().change_desktop_password(
+                cloud_access_token, req.current_password, req.new_password
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == status.HTTP_401_UNAUTHORIZED:
+                try:
+                    detail = exc.response.json().get("detail") or "Sign in again to change your password"
+                except ValueError:
+                    detail = "Sign in again to change your password"
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail) from exc
+            if exc.response.status_code == status.HTTP_400_BAD_REQUEST:
+                try:
+                    detail = exc.response.json().get("detail") or "Unable to change password"
+                except ValueError:
+                    detail = "Unable to change password"
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, detail) from exc
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Cloud password update is unavailable. Try again shortly.") from exc
+        except CloudUnavailableError as exc:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Cloud password update is unavailable. Check the workstation connection.") from exc
+        return {"status": "ok", "message": "Password updated successfully"}
+
     from ..db.session import SessionLocal
     from ..db.models import User
 
@@ -2102,6 +2173,30 @@ class CecPrintRequest(BaseModel):
     copies: int = 2
 
 
+def _send_cec_pdf_to_default_printer(path: Path) -> None:
+    """Send an A4 CEC PDF to the Windows default printer.
+
+    CECs are generated as a single A4 PDF containing the required copies.  The
+    old route sent a short receipt to the configured serial thermal printer,
+    which is not a valid replacement for that PDF.  ``startfile(..., "print")``
+    delegates to the Windows PDF handler and its configured default printer
+    without opening Chromium's PDF print dialog in the Electron renderer.
+    """
+    if os.name != "nt" or not hasattr(os, "startfile"):
+        raise HTTPException(
+            status.HTTP_501_NOT_IMPLEMENTED,
+            "CEC PDF printing is available only on a Windows workstation",
+        )
+    try:
+        os.startfile(str(path), "print")
+    except OSError as exc:
+        logger.exception("Unable to send CEC PDF to the Windows default printer")
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Unable to send the CEC to the Windows default printer. Check that a default printer and PDF application are installed.",
+        ) from exc
+
+
 @app.get("/api/v1/cec/{submission_id}/pdf")
 def get_cec_pdf(submission_id: str):
     """Stream the CEC PDF for an accepted submission so the operator can preview
@@ -2132,9 +2227,8 @@ def get_cec_pdf(submission_id: str):
 def print_cec(
     submission_id: str,
     req: CecPrintRequest = CecPrintRequest(),
-    printer: Printer = Depends(_get_printer),
 ) -> dict:
-    """Print the CEC for an accepted submission. Records a Receipt row."""
+    """Print the generated A4 CEC PDF to the Windows default printer."""
     from ..db.session import SessionLocal
     from ..db.models import EmissionTest, LtmsSubmission, Receipt
 
@@ -2144,6 +2238,11 @@ def print_cec(
             raise HTTPException(status.HTTP_404_NOT_FOUND, "submission not found")
         if sub.state not in ("PASSED", "ACCEPTED") or not sub.certificate_no:
             raise HTTPException(status.HTTP_409_CONFLICT, "submission is not in PASSED state")
+        if not sub.pdf_path:
+            raise HTTPException(status.HTTP_409_CONFLICT, "CEC PDF has not been generated for this submission")
+        pdf_path = Path(sub.pdf_path)
+        if not pdf_path.is_file():
+            raise HTTPException(status.HTTP_410_GONE, "CEC PDF file missing on disk")
 
         test = session.get(EmissionTest, sub.test_id)
         if test is None:
@@ -2177,29 +2276,7 @@ def print_cec(
                     "CEC reprint rejected because the original test is more than two months old",
                 )
 
-        payload = json.loads(sub.payload_json) if sub.payload_json else {}
-        vehicle = payload.get("vehicle") or {}
-        technician = payload.get("technician") or {}
-        verdict = payload.get("verdict") or {}
-        readings = payload.get("readings") or _readings_for_test(test)
-
-        printer.print_receipt(
-            ReceiptData(
-                test_id=test.id,
-                plate_number=vehicle.get("plateNo") or test.plate_number,
-                vehicle_make=vehicle.get("make") or "",
-                vehicle_model=vehicle.get("series") or "",
-                year=int(vehicle.get("yearModel") or 0),
-                fuel_type=vehicle.get("fuelType") or test.fuel_type,
-                pass_fail=bool(verdict.get("pass", test.pass_fail or False)),
-                operator_name=technician.get("technicianName") or "Operator",
-                center_name=payload.get("centerName") or "PETC Center",
-                printed_at=now,
-                certificate_no=sub.certificate_no,
-                raw_readings=readings,
-            ),
-            copies=req.copies,
-        )
+        _send_cec_pdf_to_default_printer(pdf_path)
 
         session.add(
             Receipt(
@@ -2209,7 +2286,7 @@ def print_cec(
                 print_kind=print_kind,
                 certificate_no=sub.certificate_no,
                 valid_until=sub.valid_until,
-                copy_count=req.copies,
+                copy_count=1,
                 printed_at=now,
             )
         )
@@ -2217,12 +2294,12 @@ def print_cec(
                "ltms_submission", submission_id, {
                    "testId": test.id,
                    "certificateNo": sub.certificate_no,
-                   "copies": req.copies,
+                   "copies": 1,
                    "validUntil": sub.valid_until,
                }, test.operator_id)
         session.commit()
 
-    return {"printed": True, "copies": req.copies, "printKind": print_kind}
+    return {"printed": True, "copies": 1, "printKind": print_kind}
 
 
 @app.get("/api/v1/upload/status/{test_id}")

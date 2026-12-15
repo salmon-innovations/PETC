@@ -47,7 +47,7 @@ public class CenterUsersController {
     public CenterUsersResponse list(@PathVariable UUID tenantId) {
         requireCenter(tenantId);
         return new CenterUsersResponse(centerAccess.isEligible(tenantId), jdbc.query("""
-                SELECT u.id::text AS id, u.email, u.full_name, u.active, u.created_at,
+                SELECT u.id::text AS id, u.email, u.full_name, u.active, u.created_at, u.last_login_at,
                        assignment.lane_id::text AS lane_id, lane.lane_number,
                        COALESCE(string_agg(r.name, ',' ORDER BY r.name), '') AS roles
                 FROM users u
@@ -56,13 +56,14 @@ public class CenterUsersController {
                 LEFT JOIN center_user_lane_assignments assignment ON assignment.user_id = u.id
                 LEFT JOIN lanes lane ON lane.id = assignment.lane_id
                 WHERE u.tenant_id = ?
-                GROUP BY u.id, u.email, u.full_name, u.active, u.created_at, assignment.lane_id, lane.lane_number
+                GROUP BY u.id, u.email, u.full_name, u.active, u.created_at, u.last_login_at, assignment.lane_id, lane.lane_number
                 ORDER BY lower(u.full_name), lower(u.email)
                 """, (rs, row) -> new CenterUserResponse(
                         rs.getString("id"), rs.getString("email"), rs.getString("full_name"),
                         rs.getBoolean("active"), splitRoles(rs.getString("roles")), rs.getString("lane_id"),
                         rs.getObject("lane_number", Integer.class),
-                        rs.getObject("created_at", OffsetDateTime.class)), tenantId));
+                        rs.getObject("created_at", OffsetDateTime.class),
+                        rs.getObject("last_login_at", OffsetDateTime.class)), tenantId));
     }
 
     @PostMapping
@@ -85,7 +86,7 @@ public class CenterUsersController {
             assignLane(UUID.fromString(userId), lane.id());
             audit.recordSuperAdmin(actor.userId(), actor.email(), tenantId.toString(), "CENTER_USER_CREATED",
                     "user", userId, Map.of("email", email, "role", role));
-            return new CenterUserResponse(userId, email, fullName, true, List.of(role), lane.id(), lane.number(), OffsetDateTime.now());
+            return new CenterUserResponse(userId, email, fullName, true, List.of(role), lane.id(), lane.number(), OffsetDateTime.now(), null);
         } catch (org.springframework.dao.DuplicateKeyException ex) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "That email already has an account for this center");
         }
@@ -171,18 +172,19 @@ public class CenterUsersController {
 
     private CenterUserResponse user(UUID tenantId, UUID userId) {
         return jdbc.queryForObject("""
-                SELECT u.id::text AS id, u.email, u.full_name, u.active, u.created_at,
+                SELECT u.id::text AS id, u.email, u.full_name, u.active, u.created_at, u.last_login_at,
                        assignment.lane_id::text AS lane_id, lane.lane_number,
                        COALESCE(string_agg(r.name, ',' ORDER BY r.name), '') AS roles
                 FROM users u LEFT JOIN user_roles ur ON ur.user_id = u.id LEFT JOIN roles r ON r.id = ur.role_id
                 LEFT JOIN center_user_lane_assignments assignment ON assignment.user_id = u.id
                 LEFT JOIN lanes lane ON lane.id = assignment.lane_id
                 WHERE u.id = ? AND u.tenant_id = ?
-                GROUP BY u.id, u.email, u.full_name, u.active, u.created_at, assignment.lane_id, lane.lane_number
+                GROUP BY u.id, u.email, u.full_name, u.active, u.created_at, u.last_login_at, assignment.lane_id, lane.lane_number
                 """, (rs, row) -> new CenterUserResponse(rs.getString("id"), rs.getString("email"),
                 rs.getString("full_name"), rs.getBoolean("active"), splitRoles(rs.getString("roles")),
                 rs.getString("lane_id"), rs.getObject("lane_number", Integer.class),
-                rs.getObject("created_at", OffsetDateTime.class)), userId, tenantId);
+                rs.getObject("created_at", OffsetDateTime.class),
+                rs.getObject("last_login_at", OffsetDateTime.class)), userId, tenantId);
     }
 
     private static String validatedRole(String role) {
@@ -195,7 +197,7 @@ public class CenterUsersController {
     public record CenterUsersResponse(boolean eligible, List<CenterUserResponse> users) {}
     private record ActiveLane(String id, int number) {}
     public record CenterUserResponse(String id, String email, String fullName, boolean active, List<String> roles,
-                                     String laneId, Integer laneNumber, OffsetDateTime createdAt) {}
+                                     String laneId, Integer laneNumber, OffsetDateTime createdAt, OffsetDateTime lastLoginAt) {}
     public record CreateUserRequest(@NotBlank @Email String email, @NotBlank @Size(min = 2, max = 120) String fullName,
                                     @NotBlank @Size(min = 12, max = 128) String temporaryPassword,
                                     @NotBlank @Pattern(regexp = "operator|cashier|manager|tenant_admin") String role,

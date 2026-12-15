@@ -160,6 +160,38 @@ def _patched(routes: dict) -> PatchedCloudClient:
     return PatchedCloudClient(base_url=BASE, center_key=KEY, transport=transport)
 
 
+def test_desktop_login_keeps_access_token_in_the_sidecar_client():
+    client = _patched({
+        ("POST", "/api/auth/desktop-login"): (200, {
+            "accessToken": "short-lived-access-token",
+            "user": {"id": "user-1", "email": "operator@example.com", "fullName": "Operator", "role": "operator"},
+        }),
+    })
+
+    result = client.login_desktop_user("operator@example.com", "password")
+
+    assert result.access_token == "short-lived-access-token"
+    assert result.user["email"] == "operator@example.com"
+
+
+def test_desktop_profile_update_sends_bearer_token_and_returns_fresh_token():
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={
+            "accessToken": "fresh-access-token",
+            "user": {"id": "user-1", "email": "updated@example.com", "fullName": "Updated Operator", "role": "operator"},
+        })
+
+    client = PatchedCloudClient(BASE, KEY, httpx.MockTransport(handler))
+    result = client.update_desktop_profile("old-access-token", "updated@example.com", "Updated Operator")
+
+    assert result.access_token == "fresh-access-token"
+    assert result.user["fullName"] == "Updated Operator"
+    assert requests[0].headers["Authorization"] == "Bearer old-access-token"
+
+
 # ── presign_photo ─────────────────────────────────────────────────────────────
 
 def test_presign_photo_returns_presign_result():

@@ -6,7 +6,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
-import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.mockito.Mockito.mock;
 
 class LtmsCecNumberAllocatorTest {
@@ -15,23 +14,24 @@ class LtmsCecNumberAllocatorTest {
     void springSelectsTheConfiguredConstructor() {
         new ApplicationContextRunner()
                 .withBean(JdbcTemplate.class, () -> mock(JdbcTemplate.class))
-                .withPropertyValues("petc.ltms.cec-or-number-width=4")
                 .withUserConfiguration(LtmsCecNumberAllocator.class)
                 .run(context -> assertThat(context).hasSingleBean(LtmsCecNumberAllocator.class));
     }
     @Test
-    void formatsCurrentYearFiveDigitPetcCodeSeparatorAndFourDigitSequence() {
-        var allocation = LtmsCecNumberAllocator.format(2026, "3012", 42, 4);
+    void formatsYearFiveDigitPetcCodeSeparatorAndManualOrNumber() {
+        var allocation = LtmsCecNumberAllocator.format(2026, "3012", "198567");
 
-        assertThat(allocation.cecNumber()).isEqualTo("20260301200042");
-        assertThat(allocation.orNumber()).isEqualTo("0042");
+        assertThat(allocation.cecNumber()).isEqualTo("2026030120198567");
+        assertThat(allocation.orNumber()).isEqualTo("198567");
     }
 
     @Test
-    void rejectsUnknownPetcCodesAndExhaustedSequences() {
+    void rejectsUnknownPetcCodesAndInvalidManualOrNumbers() {
         assertThatIllegalArgumentException()
-                .isThrownBy(() -> LtmsCecNumberAllocator.format(2026, "PETC", 1, 4));
-        assertThatIllegalStateException()
-                .isThrownBy(() -> LtmsCecNumberAllocator.format(2026, "12345", 10_000, 4));
+                .isThrownBy(() -> LtmsCecNumberAllocator.format(2026, "PETC", "1"));
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> LtmsCecNumberAllocator.format(2026, "12345", "198-567"));
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> LtmsCecNumberAllocator.format(2026, "12345", "12345678901"));
     }
 }

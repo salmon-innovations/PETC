@@ -212,9 +212,9 @@ function HistoryRow({
   onViewCec: () => void;
 }) {
   const printMutation = useMutation({
-    mutationFn: () => sidecarClient.printCec(t.submissionId!, 2),
+    mutationFn: () => sidecarClient.printCec(t.submissionId!),
     onSuccess: () => {
-      triggerAlert.success("Printing CEC", `Certificate for ${t.plateNumber} sent to thermal printer`);
+      triggerAlert.success("CEC sent to printer", `Certificate for ${t.plateNumber} was sent to the Windows default printer.`);
     },
     onError: (err: unknown) => {
       const msg = err instanceof Error ? err.message : "Printer communication error";
@@ -314,6 +314,14 @@ function CecViewerModal({
   onClose: () => void;
 }) {
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const printMutation = useMutation({
+    mutationFn: () => sidecarClient.printCec(submissionId),
+    onSuccess: () => triggerAlert.success("CEC sent to printer", "The certificate was sent to the Windows default printer."),
+    onError: (error: unknown) => {
+      const message = error instanceof Error ? error.message : "Unable to send the CEC to the default printer";
+      triggerAlert.error("CEC print failed", message);
+    },
+  });
 
   useEffect(() => {
     let active = true;
@@ -346,28 +354,39 @@ function CecViewerModal({
         className="flex h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl bg-white shadow-2xl border border-slate-200"
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 bg-slate-50">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-6 py-4 bg-slate-50">
           <div>
             <h2 className="text-lg font-extrabold text-slate-900">Certificate of Emission Compliance</h2>
             <p className="text-xs text-slate-500 font-medium">
               Plate: <strong className="text-slate-700">{plateNumber}</strong> {certificateNo ? `· Cert: ${certificateNo}` : ""}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer min-h-[40px]"
-          >
-            <X size={16} weight="bold" />
-            <span>Close</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => printMutation.mutate()}
+              disabled={printMutation.isPending}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700 disabled:cursor-wait disabled:opacity-60 transition-colors cursor-pointer min-h-[40px]"
+            >
+              <Printer size={16} weight="bold" />
+              <span>{printMutation.isPending ? "Sending…" : "Print CEC"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-bold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer min-h-[40px]"
+            >
+              <X size={16} weight="bold" />
+              <span>Close</span>
+            </button>
+          </div>
         </div>
         <div className="min-h-0 flex-1 bg-slate-100">
           {pdfUrl ? (
             <iframe
               src={pdfUrl}
               title={`CEC for ${plateNumber}`}
-              className="h-full w-full border-0"
+              className="pointer-events-none h-full w-full border-0"
             />
           ) : (
             <div className="flex h-full items-center justify-center text-sm font-semibold text-slate-500">

@@ -5,6 +5,7 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import com.petc.ingest.CenterKeyValidator;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -58,6 +59,35 @@ public class AuthController {
         return ResponseEntity.noContent().build();
     }
 
+    /** Cloud-backed self-service profile edit used by a commissioned desktop. */
+    @PutMapping("/me")
+    public ResponseEntity<AuthService.ProfileUpdateResponse> updateOwnProfile(
+            @AuthenticationPrincipal JwtAuthFilter.PetcUserPrincipal principal,
+            @Valid @RequestBody ProfileUpdateRequest req
+    ) {
+        requireCenterPrincipal(principal);
+        return ResponseEntity.ok(authService.updateOwnProfile(
+                principal.userId(), principal.tenantId(), req.email(), req.fullName()));
+    }
+
+    /** Password hashes stay in the cloud; desktop SQLite is never involved. */
+    @PostMapping("/me/change-password")
+    public ResponseEntity<Void> changeOwnPassword(
+            @AuthenticationPrincipal JwtAuthFilter.PetcUserPrincipal principal,
+            @Valid @RequestBody ChangePasswordRequest req
+    ) {
+        requireCenterPrincipal(principal);
+        authService.changeOwnPassword(
+                principal.userId(), principal.tenantId(), req.currentPassword(), req.newPassword());
+        return ResponseEntity.noContent().build();
+    }
+
+    private static void requireCenterPrincipal(JwtAuthFilter.PetcUserPrincipal principal) {
+        if (principal == null || principal.tenantId() == null || principal.tenantId().isBlank()) {
+            throw new AuthException("A center user session is required");
+        }
+    }
+
     // ---------------------------------------------------------------- schema
     record LoginRequest(
             @NotBlank @Email String email,
@@ -70,8 +100,19 @@ public class AuthController {
 
     record DesktopLoginRequest(@NotBlank @Email String email, @NotBlank String password) {}
 
+    record ProfileUpdateRequest(
+            @NotBlank @Email String email,
+            @NotBlank @jakarta.validation.constraints.Size(min = 2, max = 120) String fullName
+    ) {}
+
+    record ChangePasswordRequest(
+            @NotBlank String currentPassword,
+            @NotBlank @jakarta.validation.constraints.Size(min = 12, max = 128) String newPassword
+    ) {}
+
     /** tenantId is null for super admins, who are not tenant-scoped. */
     record TokenResponse(String accessToken, String refreshToken, UserSummary user) {}
 
     record UserSummary(String id, String email, String fullName, String role, String tenantId) {}
+
 }

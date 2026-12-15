@@ -657,9 +657,9 @@ export const sidecarClient = {
     return `${base}/api/v1/cec/${submissionId}/pdf`;
   },
 
-  async printCec(submissionId: string, copies = 2): Promise<{ printed: boolean; copies: number }> {
+  async printCec(submissionId: string): Promise<{ printed: boolean; copies: number; printKind: "ORIGINAL" | "REPRINT" }> {
     const c = await client();
-    const { data } = await c.post(`/api/v1/cec/${submissionId}/print`, { copies });
+    const { data } = await c.post(`/api/v1/cec/${submissionId}/print`);
     return data;
   },
 
