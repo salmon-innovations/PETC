@@ -83,7 +83,7 @@ public class AuthService {
     /** Authenticates a user using the tenant trusted by the issued desktop key. */
     @Transactional
     public TokenResponse loginForDesktop(String email, String password, String tenantId) {
-        var user = userRepo.findByEmailAndTenantId(email.trim().toLowerCase(), java.util.UUID.fromString(tenantId))
+        var user = userRepo.findByEmailAndTenant_Id(email.trim().toLowerCase(), java.util.UUID.fromString(tenantId))
                 .orElseThrow(() -> new AuthException("Invalid credentials"));
         if (!passwordEncoder.matches(password, user.getPasswordHash())) {
             throw new AuthException("Invalid credentials");
