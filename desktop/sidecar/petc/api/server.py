@@ -2904,11 +2904,27 @@ def _validate_submission_payload(payload: dict, test, readings: dict, photo_coun
         _require_nonblank(vehicle.get("engineNo"), "vehicle.engineNo")
         _require_nonblank(vehicle.get("chassisNo"), "vehicle.chassisNo")
     _require_nonblank(vehicle.get("fuelType"), "vehicle.fuelType")
+    is_motorcycle = (
+        str(vehicle.get("vehicleType") or "").strip().upper() == "MOTORCYCLE"
+        or str(vehicle.get("dotrVehicleGroup") or "").strip().upper() == "MOTORCYCLE"
+    )
+    if is_motorcycle and vehicle.get("motorcycleConfiguration") not in {"W/O SIDECAR", "W/ SIDECAR"}:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "vehicle.motorcycleConfiguration must be W/O SIDECAR or W/ SIDECAR for a motorcycle",
+        )
     _require_nonblank(test.analyzer_serial, "analyzer serial")
     if owner.get("ownerType") == "ORGANIZATION":
         _require_nonblank(owner.get("organization"), "owner.organization")
     else:
         _require_nonblank(owner.get("lastName") or owner.get("organization"), "owner name")
+    _require_nonblank(owner.get("address"), "owner.address")
+    _require_nonblank(owner.get("province"), "owner.province")
+    _require_nonblank(owner.get("city"), "owner.city")
+    _require_nonblank(owner.get("barangay"), "owner.barangay")
+    zip_code = str(owner.get("zipCode") or "").strip()
+    if not (len(zip_code) == 4 and zip_code.isdigit()):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "owner.zipCode must be a 4-digit ZIP code")
     _require_nonblank(technician.get("technicianName"), "technician.technicianName")
     _require_nonblank(technician.get("technicianId"), "approved technician selection")
     _validate_readings_for_do(vehicle.get("fuelType") or test.fuel_type, readings)

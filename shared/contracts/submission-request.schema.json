@@ -30,6 +30,9 @@
             "vehicleType":   { "type": "string" },
             "yearModel":     { "type": "integer" },
             "color":         { "type": "string" },
+            "motorcycleConfiguration": { "type": "string", "enum": ["W/O SIDECAR", "W/ SIDECAR"] },
+            "dotrVehicleGroup": { "type": "string", "enum": ["LIGHT", "HEAVY", "MOTORCYCLE"] },
+            "classification": { "type": "string" },
             "transmission":  { "type": "string", "enum": ["M/T", "A/T"] },
             "fuelType":      { "type": "string", "enum": ["GAS", "DIESEL", "MOTORCYCLE"] },
             "orType":        { "type": "string" },
@@ -48,7 +51,10 @@
             "middleName":   { "type": "string" },
             "organization": { "type": "string" },
             "address":      { "type": "string" },
-            "city":         { "type": "string" }
+            "city":         { "type": "string" },
+            "province":     { "type": "string" },
+            "barangay":     { "type": "string" },
+            "zipCode":      { "type": "string", "pattern": "^[0-9]{4}$" }
           }
         },
         "engineFlags": {
