@@ -620,9 +620,21 @@ function OwnerStep({ owner, onChange, onBack, onNext }: {
         <TextField label="House / Block / Lot No." value={owner.houseNumber} onChange={(value) => updateAddress({ houseNumber: value.toUpperCase() })} />
         <TextField label="Street Name" value={owner.streetName} onChange={(value) => updateAddress({ streetName: value.toUpperCase() })} />
         <TextField label="Village / Subdivision" value={owner.village} onChange={(value) => updateAddress({ village: value.toUpperCase() })} />
-        <SelectField label="Province" value={owner.province} options={provinces.map((item) => item.name)} onChange={selectProvince} />
-        <SelectField label="City / Municipality" value={owner.city} options={cities.map((item) => item.name)} onChange={selectCity} />
-        <SelectField label="Barangay" value={owner.barangay} options={barangays.map((item) => item.name)} onChange={(barangay) => updateAddress({ barangay: barangay.toUpperCase() })} />
+        {addressDirectoryError ? (
+          <TextField label="Province" value={owner.province} onChange={(province) => updateAddress({ province: province.toUpperCase() })} />
+        ) : (
+          <SelectField label="Province" value={owner.province} options={provinces.map((item) => item.name)} onChange={selectProvince} />
+        )}
+        {addressDirectoryError ? (
+          <TextField label="City / Municipality" value={owner.city} onChange={(city) => updateAddress({ city: city.toUpperCase() })} />
+        ) : (
+          <SelectField label="City / Municipality" value={owner.city} options={cities.map((item) => item.name)} onChange={selectCity} />
+        )}
+        {addressDirectoryError ? (
+          <TextField label="Barangay" value={owner.barangay} onChange={(barangay) => updateAddress({ barangay: barangay.toUpperCase() })} />
+        ) : (
+          <SelectField label="Barangay" value={owner.barangay} options={barangays.map((item) => item.name)} onChange={(barangay) => updateAddress({ barangay: barangay.toUpperCase() })} />
+        )}
         <TextField label="Zip Code" value={owner.zipCode} onChange={(value) => updateAddress({ zipCode: value.replace(/\D/g, "").slice(0, 4) })} />
       </div>
       {addressDirectoryError && <p className="text-xs font-medium text-amber-700">The Philippine address directory is unavailable. Complete the address and ZIP code manually.</p>}
