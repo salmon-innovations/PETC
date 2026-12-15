@@ -1,6 +1,6 @@
 """Render a Certificate of Emission Compliance (CEC) to a PDF file.
 
-The page is one A4 portrait sheet divided into two halves so the operator
+The page is one short-bond (Letter) portrait sheet divided into two halves so the operator
 prints once and tears the sheet in two: the top half is the customer copy,
 the bottom half is the center copy.  Layout follows the existing-IT-provider
 sample (MEGA EMISSION TESTING CENTER / THE NEW CYBERLINKTECH, INC.) — plain
@@ -11,12 +11,13 @@ disclaimer, "PASSED" / "FAILED" as plain text in the corner.
 from __future__ import annotations
 
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 from reportlab.lib.colors import HexColor, black
-from reportlab.lib.pagesizes import A4
+from reportlab.lib.pagesizes import letter
 from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas
 
@@ -27,6 +28,7 @@ PASS_GREEN = HexColor("#1ea64a")
 FAIL_RED = HexColor("#c0392b")
 
 IT_PROVIDER = "DIGIFLASH"
+MANILA = ZoneInfo("Asia/Manila")
 
 
 def cec_pdf_dir() -> Path:
@@ -53,8 +55,10 @@ def render_cec_pdf(
 ) -> Path:
     """Render the CEC PDF for an accepted LTMS submission. Returns the path."""
     path = cec_pdf_path(submission_id)
-    c = canvas.Canvas(str(path), pagesize=A4)
-    width, height = A4
+    # Philippine "short bond" is US Letter (8.5 x 11 inches), not A4.
+    c = canvas.Canvas(str(path), pagesize=letter)
+    width, height = letter
+    issued_at = _manila_time(issued_at)
 
     # Derive validity window from issued_at if LTMS did not supply one.
     issued_date = issued_at.date()
@@ -191,7 +195,7 @@ def _draw_full_copy(
         ("Fuel Type", vehicle.get("fuelType")),
         ("Year Model", vehicle.get("yearModel")),
         ("Make / Series", _join(vehicle.get("make"), vehicle.get("series"))),
-        ("Vehicle Type", vehicle.get("vehicleType")),
+        ("Vehicle Type", _vehicle_type_label(vehicle)),
         ("Color", vehicle.get("color")),
         ("Classification", vehicle.get("classification") or "—"),
     ]
@@ -222,8 +226,8 @@ def _draw_full_copy(
 
     # ── Photos row (two slots side-by-side, like the sample) ──────────
     photo_top = y
-    photo_h = 32 * mm
-    photo_w = 42 * mm
+    photo_h = 36 * mm
+    photo_w = 47 * mm
     gap = 4 * mm
     photo_y = photo_top - photo_h
 
@@ -233,13 +237,13 @@ def _draw_full_copy(
     _draw_photo_box(c, left_x, photo_y, photo_w, photo_h, plate_photo, issued_at)
     _draw_photo_box(c, left_x + photo_w + gap, photo_y, photo_w, photo_h, close_photo, issued_at)
 
-    # Technician name under first photo, license # under second
+    # Technician name under first photo, TESDA credential under second.
     c.setFont("Helvetica-Bold", 8)
     c.drawString(left_x, photo_y - 3.5 * mm, (technician.get("technicianName") or "").upper())
     c.drawString(left_x + photo_w + gap, photo_y - 3.5 * mm, (technician.get("technicianName") or "").upper())
     c.setFont("Helvetica", 7)
     c.setFillColor(MUTED)
-    c.drawString(left_x + photo_w + gap, photo_y - 7 * mm, _safe(technician.get("certificationNo")))
+    c.drawString(left_x + photo_w + gap, photo_y - 7 * mm, _safe(technician.get("tesdaCertNo")))
     c.setFillColor(black)
 
     # Reading numbers + PASSED on the right
@@ -322,17 +326,17 @@ def _draw_condensed_copy(
 
     # Small photo on the left
     plate_photo = _find_photo(photos, ("REAR", "FRONT"))
-    photo_w = 30 * mm
-    photo_h = 24 * mm
+    photo_w = 35 * mm
+    photo_h = 28 * mm
     photo_y = y - photo_h
     _draw_photo_box(c, left_x, photo_y, photo_w, photo_h, plate_photo, issued_at)
 
-    # Technician name + cert # under photo
+    # Technician name + TESDA credential under photo
     c.setFont("Helvetica-Bold", 7.5)
     c.drawString(left_x, photo_y - 3.5 * mm, (technician.get("technicianName") or "").upper())
     c.setFont("Helvetica", 6.5)
     c.setFillColor(MUTED)
-    c.drawString(left_x, photo_y - 6.5 * mm, _safe(technician.get("certificationNo")))
+    c.drawString(left_x, photo_y - 6.5 * mm, _safe(technician.get("tesdaCertNo")))
     c.setFillColor(black)
     c.setFont("Helvetica-Bold", 11)
     c.setFillColor(PASS_GREEN if verdict.get("pass") else FAIL_RED)
@@ -405,12 +409,27 @@ def _draw_photo_box(
     else:
         _draw_placeholder(c, x, y, w, h, "no photo")
 
-    # Camera timestamp burn-in (mimics sample's "06/02/2026 10:42:49 AM" overlay)
+    # Camera timestamp burn-in uses the same Asia/Manila time as the CEC.
     c.setFont("Helvetica", 5.5)
     c.setFillColor(HexColor("#ffffffcc"))
     c.rect(x + 0.8 * mm, y + h - 3 * mm, 24 * mm, 2.5 * mm, stroke=0, fill=1)
     c.setFillColor(black)
     c.drawString(x + 1.2 * mm, y + h - 2.4 * mm, issued_at.strftime("%m/%d/%Y %I:%M:%S %p"))
+
+
+def _manila_time(value: datetime) -> datetime:
+    """Render UTC-aware or legacy-naive timestamps in the CEC's local timezone."""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(MANILA)
+
+
+def _vehicle_type_label(vehicle: dict) -> str:
+    vehicle_type = _safe(vehicle.get("vehicleType"))
+    configuration = _safe(vehicle.get("motorcycleConfiguration"))
+    if vehicle_type.upper() == "MOTORCYCLE" and configuration != "—":
+        return f"{vehicle_type} {configuration}"
+    return vehicle_type
 
 
 def _draw_placeholder(

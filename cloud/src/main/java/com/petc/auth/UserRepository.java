@@ -15,4 +15,6 @@ public interface UserRepository extends JpaRepository<User, UUID> {
             WHERE u.email = :email AND t.slug = :slug
             """)
     Optional<User> findByEmailAndTenantSlug(@Param("email") String email, @Param("slug") String slug);
+
+    Optional<User> findByEmailAndTenantId(String email, UUID tenantId);
 }

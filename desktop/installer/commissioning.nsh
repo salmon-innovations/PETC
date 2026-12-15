@@ -1,6 +1,6 @@
-; PETC Desktop cloud commissioning is deliberately an external file, not an
+; DIGIFLASH cloud commissioning is deliberately an external file, not an
 ; electron-builder resource. Preserve it only across an NSIS update, then
-; restore it beside PETC Desktop.exe. An explicit uninstall removes the key.
+; restore it beside DIGIFLASH.exe. An explicit uninstall removes the key.
 !include "LogicLib.nsh"
 !include "nsDialogs.nsh"
 !include "FileFunc.nsh"
@@ -107,7 +107,10 @@ petc_config_restore_done:
 petc_config_write_done:
   ; Keep the visible Start Menu and desktop shortcuts on the PETC icon even
   ; when this Windows account cannot run Electron Builder's EXE resource tool.
-  CreateShortcut "$DESKTOP\PETC Desktop.lnk" "$INSTDIR\PETC Desktop.exe" "" "$INSTDIR\resources\PETC.ico" 0
-  CreateDirectory "$SMPROGRAMS\PETC Desktop"
-  CreateShortcut "$SMPROGRAMS\PETC Desktop\PETC Desktop.lnk" "$INSTDIR\PETC Desktop.exe" "" "$INSTDIR\resources\PETC.ico" 0
+  Delete "$DESKTOP\PETC Desktop.lnk"
+  Delete "$SMPROGRAMS\PETC Desktop\PETC Desktop.lnk"
+  RMDir "$SMPROGRAMS\PETC Desktop"
+  CreateShortcut "$DESKTOP\DIGIFLASH.lnk" "$INSTDIR\DIGIFLASH.exe" "" "$INSTDIR\resources\PETC.ico" 0
+  CreateDirectory "$SMPROGRAMS\DIGIFLASH"
+  CreateShortcut "$SMPROGRAMS\DIGIFLASH\DIGIFLASH.lnk" "$INSTDIR\DIGIFLASH.exe" "" "$INSTDIR\resources\PETC.ico" 0
 !macroend

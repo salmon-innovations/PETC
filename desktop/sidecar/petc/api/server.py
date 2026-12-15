@@ -42,6 +42,8 @@ from ..runtime import (
 
 logger = logging.getLogger(__name__)
 
+_PSGC_API = "https://psgc.gitlab.io/api"
+
 
 def _gas_limits(vehicle_type: str | None, year_model: int | None) -> tuple[float, float]:
     """Return CO/HC limits for the vehicle category and model year.
@@ -57,6 +59,55 @@ def _gas_limits(vehicle_type: str | None, year_model: int | None) -> tuple[float
     if (year_model or 0) >= 2008:
         return 3.5, 4500.0
     return 4.5, 6000.0
+
+
+def _diesel_k_limit(year_model: int | None) -> float:
+    """Return the posted diesel smoke K limit for the model-year band.
+
+    The posted diesel table uses the same overlapping 2017 boundary as the
+    gas table, so 2017 is evaluated using the newest (K <= 1.0) limit.
+    """
+    if (year_model or 0) >= 2017:
+        return 1.0
+    if (year_model or 0) >= 2008:
+        return 2.0
+    return 2.5
+
+
+def _psgc_entries(payload: object) -> list[dict[str, str]]:
+    """Validate and reduce a PSGC API response to safe select options."""
+    if not isinstance(payload, list):
+        raise ValueError("PSGC returned an invalid response")
+    entries = [
+        {"code": row["code"], "name": row["name"]}
+        for row in payload
+        if isinstance(row, dict)
+        and isinstance(row.get("code"), str)
+        and isinstance(row.get("name"), str)
+    ]
+    if not entries:
+        raise ValueError("PSGC returned no address entries")
+    return sorted(entries, key=lambda entry: entry["name"])
+
+
+def _load_psgc_entries(path: str) -> list[dict[str, str]]:
+    """Fetch the public PSGC directory server-side to avoid Chromium CORS/CSP."""
+    try:
+        response = httpx.get(f"{_PSGC_API}{path}", timeout=15.0, follow_redirects=True)
+        response.raise_for_status()
+        return _psgc_entries(response.json())
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("PSGC address directory request failed for %s: %s", path, exc)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "The Philippine address directory is temporarily unavailable. Try again shortly.",
+        ) from exc
+
+
+def _psgc_code(code: str) -> str:
+    if not code.isdigit() or len(code) != 9:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Invalid PSGC code")
+    return code
 
 
 def _evaluated_pass_fail(
@@ -79,7 +130,10 @@ def _evaluated_pass_fail(
         if (fuel_type.value if isinstance(fuel_type, FuelType) else fuel_type).upper() == FuelType.GAS.value:
             co_limit, hc_limit = _gas_limits(vehicle_type, year_model)
             return float(readings["co_pct"]) <= co_limit and float(readings["hc_ppm"]) <= hc_limit
-        return float(readings["opacity_pct"]) <= 65 and float(readings["k_value"]) <= 2.5
+        return (
+            float(readings["opacity_pct"]) <= 65
+            and float(readings["k_value"]) <= _diesel_k_limit(year_model)
+        )
     except (KeyError, TypeError, ValueError):
         return None
 
@@ -348,6 +402,15 @@ def _require_commissioning_capability(
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Cloud reconfiguration requires a local manager or tenant administrator session")
 
 
+def _require_desktop_capability(
+    token: Optional[str] = Header(None, alias="X-PETC-Commissioning-Token"),
+) -> None:
+    """Allow a PETC Desktop-only recovery action without granting reconfiguration."""
+    expected = os.environ.get("PETC_COMMISSIONING_TOKEN", "")
+    if not expected or not token or not secrets.compare_digest(expected, token):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Hardware recovery is available only from PETC Desktop")
+
+
 def _commissioning_verified() -> bool:
     """Properties become commissioned only after an authoritative match."""
     from ..config import ConfigError, load_config
@@ -359,8 +422,17 @@ def _commissioning_verified() -> bool:
     lane = get_cached_lane_status()
     return bool(lane and lane.get("active") is True and _trusted_center_id(lane) == config.expected_center and lane.get("lane_number") == config.expected_lane and not lane.get("identity_conflict"))
 
+
+def _uses_cloud_desktop_auth() -> bool:
+    """Use cloud users on commissioned UAT/production workstations only."""
+    from ..config import ConfigError, load_config
+    try:
+        return load_config().profile != "dev"
+    except ConfigError:
+        return False
+
 @app.post("/hardware-lock/unlock")
-def unlock_hardware(req: HardwareUnlockRequest, _: None = Depends(_require_commissioning_capability)) -> dict:
+def unlock_hardware(req: HardwareUnlockRequest, _: None = Depends(_require_desktop_capability)) -> dict:
     from ..cloud_client import CloudUnavailableError, get_client
     if not req.unlock_key.strip():
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Enter the hardware unlock key")
@@ -369,7 +441,14 @@ def unlock_hardware(req: HardwareUnlockRequest, _: None = Depends(_require_commi
     except CloudUnavailableError as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Cloud connection is required to unlock this workstation") from exc
     except httpx.HTTPStatusError as exc:
-        raise HTTPException(exc.response.status_code, "The hardware unlock key is invalid, expired, or was already used") from exc
+        try:
+            detail = exc.response.json().get("detail")
+        except ValueError:
+            detail = None
+        raise HTTPException(
+            exc.response.status_code,
+            detail if isinstance(detail, str) else "The hardware unlock key could not be applied",
+        ) from exc
     return {"unlocked": True}
 
 
@@ -382,10 +461,10 @@ class UploadSubmitRequest(BaseModel):
 
 @app.get("/ltms/technicians")
 def ltms_technicians() -> list[dict]:
-    """Cloud-approved, active technician directory for Step 4; never expose TESDA numbers locally."""
+    """Cloud-approved, active technician directory for Step 4 and CEC printing."""
     from ..cloud_client import CloudUnavailableError, get_client
     try:
-        return [{"id": item.id, "fullName": item.full_name, "tesdaExpDate": item.tesda_exp_date}
+        return [{"id": item.id, "fullName": item.full_name, "tesdaCertNo": item.tesda_cert_no, "tesdaExpDate": item.tesda_exp_date}
                 for item in get_client().get_ltms_technicians()]
     except CloudUnavailableError as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Cloud connection is required to load technicians") from exc
@@ -568,6 +647,25 @@ def login(req: LoginRequest) -> LoginResponse:
     from ..db.session import SessionLocal
     from ..db.models import User
 
+    if _uses_cloud_desktop_auth():
+        from ..cloud_client import CloudUnavailableError, get_client
+        try:
+            user = get_client().login_desktop_user(req.email, req.password)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == status.HTTP_401_UNAUTHORIZED:
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid credentials") from exc
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Cloud sign-in is unavailable. Check the workstation commissioning and connection.") from exc
+        except CloudUnavailableError as exc:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Cloud sign-in is unavailable. Check the workstation connection.") from exc
+
+        token = str(uuid.uuid4())
+        _local_sessions[token] = str(user["role"])
+        _local_session_users[token] = str(user["id"])
+        return LoginResponse(token=token, user={
+            "id": user["id"], "email": user["email"], "fullName": user["fullName"],
+            "role": user["role"], "tesdaCertNo": None, "certificationNo": None,
+        })
+
     with SessionLocal() as session:
         user = session.query(User).filter(User.email == req.email, User.active == True).first()
         if user is None:
@@ -732,6 +830,35 @@ def get_status(
         billing_past_due_total_centavos=wallet.get("past_due_total_centavos") if wallet else None,
         billing_past_due_invoice_count=wallet.get("past_due_invoice_count") if wallet else None,
     )
+
+
+@app.get("/api/v1/settings/workstation-identity")
+def workstation_identity() -> dict:
+    """Return local workstation identity without exposing the center key."""
+    from ..config import ConfigError, load_config, mask_secret
+    from ..hardware_lock import device_fingerprint
+    from ..submissions.workstation import physical_system_drive_serial
+
+    try:
+        config = load_config()
+    except ConfigError:
+        return {
+            "hardware_serial": physical_system_drive_serial(),
+            "device_fingerprint": device_fingerprint(),
+            "license_key_masked": "Not configured",
+            "license_status": "Needs commissioning",
+            "center_id": None,
+            "lane_number": None,
+        }
+
+    return {
+        "hardware_serial": physical_system_drive_serial(),
+        "device_fingerprint": device_fingerprint(),
+        "license_key_masked": mask_secret(config.cloud_key),
+        "license_status": "Commissioned" if _commissioning_verified() else "Needs commissioning",
+        "center_id": config.expected_center,
+        "lane_number": config.expected_lane,
+    }
 
 
 @app.get("/billing/summary")
@@ -1368,6 +1495,27 @@ def print_receipt(
 # ---------------------------------------------------------------------------
 # Gov registry routes
 # ---------------------------------------------------------------------------
+@app.get("/api/v1/address-directory/provinces")
+def address_directory_provinces() -> list[dict[str, str]]:
+    entries = _load_psgc_entries("/provinces")
+    # NCR is a region rather than a province but needs to be selectable in
+    # address forms, just as it is in the Booking System.
+    entries.append({"code": "130000000", "name": "Metro Manila"})
+    return sorted(entries, key=lambda entry: entry["name"])
+
+
+@app.get("/api/v1/address-directory/provinces/{province_code}/cities-municipalities")
+def address_directory_cities(province_code: str) -> list[dict[str, str]]:
+    code = _psgc_code(province_code)
+    parent = "regions" if code == "130000000" else "provinces"
+    return _load_psgc_entries(f"/{parent}/{code}/cities-municipalities")
+
+
+@app.get("/api/v1/address-directory/cities-municipalities/{city_code}/barangays")
+def address_directory_barangays(city_code: str) -> list[dict[str, str]]:
+    return _load_psgc_entries(f"/cities-municipalities/{_psgc_code(city_code)}/barangays")
+
+
 @app.post("/api/v1/vehicle/lookup")
 def lookup_vehicle_v1(
     req: VehicleLookupRequest,
@@ -1798,6 +1946,7 @@ def submit_upload_v1(
                     certificate_no=result.certificate_no,
                     payload=payload,
                     issued_at=now,
+                    or_no=payload.get("orNo"),
                 ))
             except Exception:
                 logger.exception("Failed to render CEC PDF for submission %s", sub_id)

@@ -11,11 +11,10 @@ import {
   Camera,
   MagnifyingGlass,
   Car,
-  Printer,
   WarningCircle,
   Check,
 } from "@phosphor-icons/react";
-import { isLtmsNonterminalState, isLtmsSuccessState, sidecarClient, sidecarErrorMessage, type LtmsSubmitResponse, type LtmsTechnicianOption, type VehicleLookupResponse } from "../../api/sidecarClient";
+import { isLtmsNonterminalState, isLtmsSuccessState, sidecarClient, sidecarErrorMessage, type AddressDirectoryEntry, type LtmsSubmitResponse, type LtmsTechnicianOption, type VehicleLookupResponse } from "../../api/sidecarClient";
 import { useAuthStore } from "../../store/authStore";
 import { INSPECTION_PURPOSE_LABELS, type Classification, type DotrVehicleGroup, type EmissionTest, type EmissionTestDetail, type FuelType, type InspectionPurpose, type OwnerInfo, type TestPhoto, type VehicleInfo } from "../../types";
 import { evaluateEmission, type EngineFlags } from "../../utils/emissionLimits";
@@ -41,6 +40,7 @@ type VehicleForm = {
   make: string;
   series: string;
   vehicleType: string;
+  motorcycleConfiguration: "W/O SIDECAR" | "W/ SIDECAR" | "";
   yearModel: number;
   color: string;
   transmission: "M/T" | "A/T";
@@ -49,13 +49,21 @@ type VehicleForm = {
   dotrVehicleGroup: DotrVehicleGroup;
 };
 
-type OwnerForm = OwnerInfo;
+type OwnerForm = OwnerInfo & {
+  houseNumber: string;
+  streetName: string;
+  village: string;
+  province: string;
+  barangay: string;
+  zipCode: string;
+};
 
 type TechnicianForm = {
   technicianId: string;
   technicianName: string;
   tesdaCertNo: string;
   certificationNo: string;
+  orNo: string;
 };
 
 const EMPTY_VEHICLE: VehicleForm = {
@@ -70,6 +78,7 @@ const EMPTY_VEHICLE: VehicleForm = {
   make: "",
   series: "",
   vehicleType: "CAR",
+  motorcycleConfiguration: "",
   yearModel: new Date().getFullYear(),
   color: "",
   transmission: "A/T",
@@ -86,6 +95,12 @@ const EMPTY_OWNER: OwnerForm = {
   organization: "",
   address: "",
   city: "",
+  houseNumber: "",
+  streetName: "",
+  village: "",
+  province: "",
+  barangay: "",
+  zipCode: "",
 };
 
 const STEP_LABELS = ["Vehicle", "Owner", "Results", "Technician", "Photos", "Review"] as const;
@@ -268,6 +283,7 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
     technicianName: user?.fullName ?? "Operator",
     tesdaCertNo: user?.tesdaCertNo ?? "",
     certificationNo: user?.certificationNo ?? "",
+    orNo: "",
   });
   const [lookup, setLookup] = useState<VehicleLookupResponse | null>(null);
 
@@ -289,7 +305,7 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
       if (result.vehicle) {
         setVehicle((current) => mapVehicle(result.vehicle!, current.fuelType));
       }
-      if (result.owner) setOwner(result.owner);
+      if (result.owner) setOwner({ ...EMPTY_OWNER, ...result.owner });
     },
   });
 
@@ -320,6 +336,7 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
     readings: detail?.readings ?? {},
     verdict,
     technician,
+    orNo: technician.orNo,
     photos: detail?.photos ?? [],
   }), [detail, engineFlags, owner, technician, test, vehicle, verdict]);
 
@@ -496,8 +513,9 @@ function VehicleStep({ vehicle, lookup, isInitialRegistration, lookupEnabled, on
   onNext: () => void;
 }) {
   const set = <K extends keyof VehicleForm>(key: K, value: VehicleForm[K]) => onChange({ ...vehicle, [key]: value });
+  const isMotorcycle = vehicle.vehicleType === "MOTORCYCLE" || vehicle.dotrVehicleGroup === "MOTORCYCLE";
   const valid = vehicle.mvNo && vehicle.make && vehicle.series && vehicle.engineNo && vehicle.chassisNo
-    && (isInitialRegistration || vehicle.plateNo);
+    && (isInitialRegistration || vehicle.plateNo) && (!isMotorcycle || vehicle.motorcycleConfiguration);
 
   return (
     <section className="bg-white rounded-3xl border border-slate-200/90 shadow-sm p-7 space-y-6">
@@ -520,6 +538,7 @@ function VehicleStep({ vehicle, lookup, isInitialRegistration, lookupEnabled, on
         <TextField label="Make" value={vehicle.make} onChange={(value) => set("make", value.toUpperCase())} badge={badgeFor("make", vehicle.make, lookup?.vehicle?.make)} />
         <TextField label="Series" value={vehicle.series} onChange={(value) => set("series", value.toUpperCase())} badge={badgeFor("series", vehicle.series, lookup?.vehicle?.series)} />
         <SelectField label="Vehicle Type" value={vehicle.vehicleType} options={["CAR", "MOTORCYCLE", "TRUCK", "BUS", "JEEPNEY"]} onChange={(value) => set("vehicleType", value)} badge={badgeFor("vehicleType", vehicle.vehicleType, lookup?.vehicle?.vehicleType)} />
+        {isMotorcycle && <Segment label="Motorcycle Configuration" value={vehicle.motorcycleConfiguration} options={["W/O SIDECAR", "W/ SIDECAR"]} onChange={(value) => set("motorcycleConfiguration", value as VehicleForm["motorcycleConfiguration"])} />}
         <TextField label="Year Model" type="number" value={String(vehicle.yearModel)} onChange={(value) => set("yearModel", Number(value || 0))} badge={badgeFor("yearModel", String(vehicle.yearModel), lookup?.vehicle ? String(lookup.vehicle.yearModel) : undefined)} />
         <TextField label="Color" value={vehicle.color} onChange={(value) => set("color", value.toUpperCase())} badge={badgeFor("color", vehicle.color, lookup?.vehicle?.color)} />
         <Segment label="Transmission" value={vehicle.transmission} options={["M/T", "A/T"]} onChange={(value) => set("transmission", value as VehicleForm["transmission"])} />
@@ -535,6 +554,13 @@ function VehicleStep({ vehicle, lookup, isInitialRegistration, lookupEnabled, on
   );
 }
 
+const CITY_ZIP_CODES: Record<string, string> = { "MARILAO": "3019", "MANILA": "1000", "QUEZON CITY": "1100", "MAKATI": "1200", "PASAY": "1300", "PASIG": "1600", "TAGUIG": "1630", "PARAÑAQUE": "1700", "LAS PIÑAS": "1740", "MUNTINLUPA": "1770", "CALOOCAN": "1400", "VALENZUELA": "1440" };
+
+function formatOwnerAddress(owner: OwnerForm): string {
+  return [owner.houseNumber, owner.streetName, owner.village, owner.barangay, owner.city, owner.province, owner.zipCode]
+    .map((value) => (value ?? "").trim()).filter(Boolean).join(", ");
+}
+
 function OwnerStep({ owner, onChange, onBack, onNext }: {
   owner: OwnerForm;
   onChange: (owner: OwnerForm) => void;
@@ -542,6 +568,37 @@ function OwnerStep({ owner, onChange, onBack, onNext }: {
   onNext: () => void;
 }) {
   const set = <K extends keyof OwnerForm>(key: K, value: OwnerForm[K]) => onChange({ ...owner, [key]: value });
+  const [provinces, setProvinces] = useState<AddressDirectoryEntry[]>([]);
+  const [cities, setCities] = useState<AddressDirectoryEntry[]>([]);
+  const [barangays, setBarangays] = useState<AddressDirectoryEntry[]>([]);
+  const [addressDirectoryError, setAddressDirectoryError] = useState(false);
+  useEffect(() => {
+    sidecarClient.getAddressProvinces()
+      .then((rows) => { setProvinces(rows); setAddressDirectoryError(false); })
+      .catch(() => setAddressDirectoryError(true));
+  }, []);
+  const updateAddress = (changes: Partial<OwnerForm>) => {
+    const next = { ...owner, ...changes };
+    onChange({ ...next, address: formatOwnerAddress(next) });
+  };
+  const selectProvince = (province: string) => {
+    const selected = provinces.find((item) => item.name === province);
+    updateAddress({ province, city: "", barangay: "", zipCode: "" });
+    setCities([]); setBarangays([]);
+    if (!selected) return;
+    sidecarClient.getAddressCities(selected.code)
+      .then((rows) => { setCities(rows); setAddressDirectoryError(false); })
+      .catch(() => setAddressDirectoryError(true));
+  };
+  const selectCity = (city: string) => {
+    const selected = cities.find((item) => item.name === city);
+    updateAddress({ city, barangay: "", zipCode: CITY_ZIP_CODES[city.toUpperCase()] ?? "" });
+    setBarangays([]);
+    if (!selected) return;
+    sidecarClient.getAddressBarangays(selected.code)
+      .then((rows) => { setBarangays(rows); setAddressDirectoryError(false); })
+      .catch(() => setAddressDirectoryError(true));
+  };
   const valid = owner.ownerType === "ORGANIZATION"
     ? owner.organization && owner.address && owner.city
     : owner.lastName && owner.firstName && owner.address && owner.city;
@@ -560,9 +617,15 @@ function OwnerStep({ owner, onChange, onBack, onNext }: {
         ) : (
           <TextField label="Organization / Entity Name" value={owner.organization} onChange={(value) => set("organization", value.toUpperCase())} />
         )}
-        <TextField label="Street Address" value={owner.address} onChange={(value) => set("address", value)} />
-        <TextField label="City / Municipality" value={owner.city} onChange={(value) => set("city", value)} />
+        <TextField label="House / Block / Lot No." value={owner.houseNumber} onChange={(value) => updateAddress({ houseNumber: value.toUpperCase() })} />
+        <TextField label="Street Name" value={owner.streetName} onChange={(value) => updateAddress({ streetName: value.toUpperCase() })} />
+        <TextField label="Village / Subdivision" value={owner.village} onChange={(value) => updateAddress({ village: value.toUpperCase() })} />
+        <SelectField label="Province" value={owner.province} options={provinces.map((item) => item.name)} onChange={selectProvince} />
+        <SelectField label="City / Municipality" value={owner.city} options={cities.map((item) => item.name)} onChange={selectCity} />
+        <SelectField label="Barangay" value={owner.barangay} options={barangays.map((item) => item.name)} onChange={(barangay) => updateAddress({ barangay: barangay.toUpperCase() })} />
+        <TextField label="Zip Code" value={owner.zipCode} onChange={(value) => updateAddress({ zipCode: value.replace(/\D/g, "").slice(0, 4) })} />
       </div>
+      {addressDirectoryError && <p className="text-xs font-medium text-amber-700">The Philippine address directory is unavailable. Complete the address and ZIP code manually.</p>}
       <FooterNav nextDisabled={!valid} onBack={onBack} onNext={onNext} />
     </section>
   );
@@ -611,7 +674,7 @@ function TechnicianStep({ technician, technicians, loading, error, onChange, onB
 }) {
   const select = (id: string) => {
     const selected = technicians.find((item) => item.id === id);
-    if (selected) onChange({ ...technician, technicianId: selected.id, technicianName: selected.fullName, tesdaCertNo: "", certificationNo: "" });
+    if (selected) onChange({ ...technician, technicianId: selected.id, technicianName: selected.fullName, tesdaCertNo: selected.tesdaCertNo, certificationNo: "" });
   };
   const valid = technician.technicianId && technician.technicianName;
 
@@ -627,8 +690,9 @@ function TechnicianStep({ technician, technicians, loading, error, onChange, onB
         </select>
         {error && <p className="text-sm font-semibold text-red-600">Could not load the approved technician list. Reconnect to the cloud and try again.</p>}
         {!loading && !error && technicians.length === 0 && <p className="text-sm font-semibold text-amber-700">No active technician is configured for this center. Ask a Super Admin to add one in LTMS setup.</p>}
-        <p className="text-xs text-slate-500">TESDA credential numbers stay in the cloud and are selected only from the approved technician profile.</p>
+        <p className="text-xs text-slate-500">The TESDA credential comes from the selected cloud-approved technician and is printed on the CEC.</p>
       </div>
+      <TextField label="OR No." value={technician.orNo} onChange={(value) => onChange({ ...technician, orNo: value.toUpperCase() })} placeholder="Enter center-issued OR number" />
       <FooterNav nextDisabled={!valid} onBack={onBack} onNext={onNext} />
     </section>
   );
@@ -763,8 +827,24 @@ function ReviewStep({ payload, result, isPending, isError, error, onBack, onDone
   }
 
   if (result) {
-    if (isLtmsSuccessState(result.state) && result.submissionId) {
-      return <CecPreviewAndPrint submissionId={result.submissionId} certificateNo={result.certificateNo} onDone={onDone} />;
+    if (isLtmsSuccessState(result.state)) {
+      if (result.submissionId) {
+        return <CecPreviewAndPrint submissionId={result.submissionId} certificateNo={result.certificateNo} onDone={onDone} />;
+      }
+      return (
+        <section className="rounded-3xl shadow-md p-8 text-center space-y-4 bg-emerald-50 border border-emerald-200">
+          <div className="w-16 h-16 rounded-2xl bg-emerald-100 flex items-center justify-center text-emerald-600 mx-auto shadow-inner">
+            <Check size={32} weight="bold" />
+          </div>
+          <p className="text-xl font-black text-emerald-900">LTMS Submission Passed</p>
+          <p className="text-sm text-emerald-800 max-w-md mx-auto leading-relaxed">
+            {result.statusMessage ?? "The test record was accepted by LTMS."}
+          </p>
+          <button onClick={onDone} className="rounded-2xl bg-emerald-600 px-8 py-3 text-sm font-bold text-white hover:bg-emerald-500 min-h-[44px] cursor-pointer shadow-md">
+            Go to Test History
+          </button>
+        </section>
+      );
     }
     if (isLtmsNonterminalState(result.state)) {
       return (
@@ -865,7 +945,6 @@ export function CecPreviewAndPrint({ submissionId, certificateNo, onDone }: {
   onDone: () => void;
 }) {
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
-  const [printStatus, setPrintStatus] = useState<"idle" | "printed" | "error">("idle");
 
   useEffect(() => {
     let cancelled = false;
@@ -874,12 +953,6 @@ export function CecPreviewAndPrint({ submissionId, certificateNo, onDone }: {
     });
     return () => { cancelled = true; };
   }, [submissionId]);
-
-  const printMutation = useMutation({
-    mutationFn: () => sidecarClient.printCec(submissionId, 2),
-    onSuccess: () => setPrintStatus("printed"),
-    onError: () => setPrintStatus("error"),
-  });
 
   return (
     <section className="bg-white rounded-3xl border border-slate-200/90 shadow-md overflow-hidden">
@@ -891,16 +964,6 @@ export function CecPreviewAndPrint({ submissionId, certificateNo, onDone }: {
           )}
         </div>
         <div className="flex items-center gap-2.5">
-          {printStatus === "printed" && <span className="text-xs font-bold text-emerald-800 bg-emerald-100 px-3 py-1 rounded-md">Sent to printer ✓</span>}
-          {printStatus === "error" && <span className="text-xs font-bold text-red-600 bg-red-100 px-3 py-1 rounded-md">Print failed</span>}
-          <button
-            onClick={() => printMutation.mutate()}
-            disabled={printMutation.isPending}
-            className="inline-flex items-center gap-1.5 rounded-2xl bg-blue-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50 min-h-[40px] cursor-pointer shadow-sm"
-          >
-            <Printer size={16} weight="bold" />
-            <span>{printMutation.isPending ? "Printing…" : "Print CEC ×2"}</span>
-          </button>
           <button
             onClick={onDone}
             className="rounded-2xl border border-slate-300 bg-white px-5 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 min-h-[40px] cursor-pointer"
@@ -924,11 +987,12 @@ function StepHeading({ title }: { title: string }) {
   return <h2 className="text-base font-black tracking-tight text-slate-900">{title}</h2>;
 }
 
-function TextField({ label, value, type = "text", badge, onChange }: {
+function TextField({ label, value, type = "text", badge, placeholder, onChange }: {
   label: string;
   value: string;
   type?: string;
   badge?: "From LTMS" | "Edited";
+  placeholder?: string;
   onChange: (value: string) => void;
 }) {
   return (
@@ -947,6 +1011,7 @@ function TextField({ label, value, type = "text", badge, onChange }: {
       <input
         type={type}
         value={value}
+        placeholder={placeholder}
         onChange={(event) => onChange(event.target.value)}
         className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-base text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[46px] shadow-xs"
       />
@@ -995,14 +1060,14 @@ function Segment({ label, value, options, onChange }: {
   return (
     <div className="space-y-1.5">
       <p className="text-sm font-bold text-slate-700">{label}</p>
-      <div className="flex rounded-xl border border-slate-300 bg-slate-100/70 p-1">
+      <div className="flex flex-wrap gap-1 rounded-xl border border-slate-300 bg-slate-100/70 p-1">
         {options.map((option) => (
           <button
             key={option}
             type="button"
             onClick={() => onChange(option)}
             className={clsx(
-              "flex-1 rounded-lg px-2.5 py-2 text-xs font-extrabold transition-all cursor-pointer",
+              "min-w-[100px] flex-1 rounded-lg px-2.5 py-2 text-xs font-extrabold transition-all cursor-pointer whitespace-nowrap",
               value === option ? "bg-blue-600 text-white shadow-sm" : "text-slate-600 hover:text-slate-900"
             )}
           >
@@ -1090,15 +1155,23 @@ function mapVehicle(vehicle: VehicleInfo, fallbackFuelType: FuelType): VehicleFo
     make: vehicle.make ?? "",
     series: vehicle.series ?? vehicle.model ?? "",
     vehicleType: vehicle.vehicleType ?? "CAR",
+    motorcycleConfiguration: "",
     yearModel: vehicle.yearModel ?? vehicle.year ?? new Date().getFullYear(),
     color: vehicle.color ?? "",
     transmission: vehicle.transmission ?? "A/T",
     fuelType,
-    classification: vehicle.classification === "PUBLIC"
-      ? "FOR_HIRE"
-      : vehicle.classification ?? "PRIVATE",
+    classification: normalizeClassification(vehicle.classification),
     dotrVehicleGroup,
   };
+}
+
+function normalizeClassification(value?: string | null): Classification {
+  const normalized = (value ?? "").trim().toUpperCase().replace(/[\s-]+/g, "_");
+  if (normalized === "PUBLIC" || normalized === "FOR_HIRE") return "FOR_HIRE";
+  if (["PRIVATE", "GOVERNMENT", "EXEMPT", "DIPLOMATIC"].includes(normalized)) {
+    return normalized as Classification;
+  }
+  return "PRIVATE";
 }
 
 function badgeFor(_field: string, value: string, original?: string | number): "From LTMS" | "Edited" | undefined {

@@ -156,6 +156,7 @@ class LaneQuota:
 class LtmsTechnician:
     id: str
     full_name: str
+    tesda_cert_no: str
     tesda_exp_date: str
 
 
@@ -200,6 +201,21 @@ class CloudClient:
         with httpx.Client(timeout=60.0) as client:
             r = client.put(upload_url, content=data, headers={"Content-Type": content_type})
             r.raise_for_status()
+
+    def login_desktop_user(self, email: str, password: str) -> dict:
+        """Authenticate a cloud-provisioned operator for this issued center key."""
+        with httpx.Client(timeout=self._timeout) as client:
+            response = client.post(
+                f"{self._base}/api/auth/desktop-login",
+                headers=self._headers,
+                json={"email": email, "password": password},
+            )
+            response.raise_for_status()
+            body = response.json()
+        user = body.get("user")
+        if not isinstance(user, dict) or not all(user.get(field) for field in ("id", "email", "fullName", "role")):
+            raise CloudUnavailableError("Cloud login response is incomplete")
+        return user
 
     # ── submissions ───────────────────────────────────────────────────────
 
@@ -324,7 +340,7 @@ class CloudClient:
 
     def get_ltms_technicians(self) -> list[LtmsTechnician]:
         body = self._get("/api/ltms/technicians/me")
-        return [LtmsTechnician(item["id"], item["fullName"], item["tesdaExpDate"]) for item in body]
+        return [LtmsTechnician(item["id"], item["fullName"], item["tesdaCertNo"], item["tesdaExpDate"]) for item in body]
 
     def unlock_hardware(self, unlock_key: str) -> None:
         self._post("/api/hardware-lock/unlock", {"deviceFingerprint": self._headers["X-PETC-Device-Id"], "unlockKey": unlock_key})
