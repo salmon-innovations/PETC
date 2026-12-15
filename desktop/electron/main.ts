@@ -254,6 +254,17 @@ function createWindow(): void {
     mainWindow.loadFile(path.join(app.getAppPath(), "electron", "renderer", "index.html"));
   }
 
+  // The workstation UI has an intentional fixed scale. Chromium otherwise
+  // accepts Ctrl/Meta zoom shortcuts (and Ctrl+wheel), which can make the
+  // operator screen appear to jump to a different resolution. Do not suppress
+  // the Windows/Meta key by itself: Windows must continue to handle it.
+  mainWindow.webContents.setVisualZoomLevelLimits(1, 1).catch(() => undefined);
+  mainWindow.webContents.on("before-input-event", (event, input) => {
+    const key = input.key.toLowerCase();
+    const isZoomKey = key === "+" || key === "=" || key === "-" || key === "_" || key === "0";
+    if ((input.control || input.meta) && isZoomKey) event.preventDefault();
+  });
+
   if (kiosk) {
     Menu.setApplicationMenu(null);
     // Keep the testing station above ordinary application windows. Windows
