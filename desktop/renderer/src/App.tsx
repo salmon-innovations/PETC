@@ -26,14 +26,25 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
 }
 
 function RequireCommissioning({ children }: { children: React.ReactNode }) {
-  const { data: status, isPending, isError } = useQuery({ queryKey: ["sidecar-status"], queryFn: sidecarClient.getStatus, retry: false });
+  const { data: status, isPending, isError, refetch } = useQuery({ queryKey: ["sidecar-status"], queryFn: sidecarClient.getStatus, retry: false });
   // Never render an operational route until a sidecar readiness answer exists.
-  if (isPending || isError || !status) return <ReadinessLoading />;
+  if (isPending) return <ReadinessLoading />;
+  if (isError || !status) return <ReadinessError onRetry={() => void refetch()} />;
   return status.commissioningRequired ? <Navigate to="/commissioning" replace /> : <>{children}</>;
 }
 
 function ReadinessLoading() {
   return <div className="min-h-screen grid place-items-center bg-slate-100 text-sm text-gray-700">Checking PETC readiness…</div>;
+}
+
+function ReadinessError({ onRetry }: { onRetry: () => void }) {
+  return <div className="min-h-screen grid place-items-center bg-slate-100 p-6 text-center">
+    <div className="max-w-md rounded-2xl border border-red-200 bg-white p-6 shadow-sm">
+      <h1 className="text-lg font-black text-slate-900">DIGIFLASH service unavailable</h1>
+      <p className="mt-2 text-sm text-slate-600">The local hardware service did not start. Close any older DIGIFLASH or PETC Desktop window, then try again.</p>
+      <button type="button" onClick={onRetry} className="mt-5 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white hover:bg-blue-700">Retry connection</button>
+    </div>
+  </div>;
 }
 
 export default function App() {
