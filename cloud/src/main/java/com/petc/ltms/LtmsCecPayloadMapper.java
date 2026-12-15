@@ -198,9 +198,9 @@ public final class LtmsCecPayloadMapper {
     }
 
     private static String classification(ObjectNode vehicle) {
-        String value = upper(text(vehicle, "classification"));
+        String value = upper(text(vehicle, "classification")).replaceAll("[\\s-]+", "_");
         if (blank(value)) return "PRIVATE";
-        if ("PUBLIC".equals(value)) return "FOR_HIRE";
+        if ("PUBLIC".equals(value) || "FOR_HIRE".equals(value)) return "FOR_HIRE";
         if (!CLASSIFICATIONS.contains(value)) throw invalid("vehicle.classification is invalid");
         return value;
     }

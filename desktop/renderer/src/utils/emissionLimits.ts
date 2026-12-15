@@ -37,10 +37,18 @@ export function gasLimitsForVehicle(context: GasVehicleContext = {}): GasLimits 
   return { co_pct: 4.5, hc_ppm: 6000 };
 }
 
-const DIESEL_LIMITS = {
-  opacity_pct: 65,
-  k_value: 2.5,
-};
+const DIESEL_OPACITY_LIMIT = 65;
+
+/**
+ * Applies the posted DIESEL table.  Its 2017 boundary is treated as the
+ * newest band, matching the diesel station limit card.
+ */
+export function dieselKLimitForYear(yearModel?: number | null): number {
+  const year = yearModel ?? 0;
+  if (year >= 2017) return 1.0;
+  if (year >= 2008) return 2.0;
+  return 2.5;
+}
 
 export function evaluateEmission(
   fuelType: FuelType,
@@ -53,11 +61,12 @@ export function evaluateEmission(
   if (fuelType === "DIESEL") {
     const opacity = readings.opacity_pct;
     const kValue = readings.k_value;
-    if (typeof opacity === "number" && opacity > DIESEL_LIMITS.opacity_pct) {
-      reasons.push(`Opacity ${opacity}% exceeds ${DIESEL_LIMITS.opacity_pct}%`);
+    const kLimit = dieselKLimitForYear(vehicleContext?.yearModel);
+    if (typeof opacity === "number" && opacity > DIESEL_OPACITY_LIMIT) {
+      reasons.push(`Opacity ${opacity}% exceeds ${DIESEL_OPACITY_LIMIT}%`);
     }
-    if (typeof kValue === "number" && kValue > DIESEL_LIMITS.k_value) {
-      reasons.push(`K ${kValue} exceeds ${DIESEL_LIMITS.k_value}`);
+    if (typeof kValue === "number" && kValue > kLimit) {
+      reasons.push(`K ${kValue} exceeds ${kLimit}`);
     }
   } else {
     const limits = fuelType === "MOTORCYCLE"

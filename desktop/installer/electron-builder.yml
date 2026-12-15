@@ -1,5 +1,5 @@
 appId: com.salmoninnovations.petc
-productName: PETC Desktop
+productName: DIGIFLASH
 copyright: "Copyright © 2025 Salmon Innovations"
 
 directories:
@@ -54,6 +54,7 @@ dmg:
       path: /Applications
 
 win:
+  executableName: DIGIFLASH
   icon: build/PETC.ico
   # Electron Builder's helper cannot be extracted on this Windows account
   # because it contains macOS symbolic links. The installer, shortcuts, and
@@ -65,7 +66,7 @@ win:
 
 nsis:
   oneClick: false
-  # Commissioning writes petc.properties beside PETC Desktop.exe.  A
+  # Commissioning writes petc.properties beside DIGIFLASH.exe. A
   # per-machine installation therefore obtains administrator approval during
   # install; upgrades leave this non-packaged file in place.
   perMachine: true
@@ -73,7 +74,7 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: PETC Desktop
+  shortcutName: DIGIFLASH
   include: installer/commissioning.nsh
   installerIcon: build/PETC.ico
   uninstallerIcon: build/PETC.ico

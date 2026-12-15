@@ -51,6 +51,29 @@ const schema = z.object({
 });
 type FormValues = z.infer<typeof schema>;
 type Step = "idle" | "running" | "photo_capture" | "done" | "error";
+const COMPLETED_TEST_SNAPSHOT_KEY = "petc.run-test.completed.v1";
+
+type CompletedTestSnapshot = {
+  step: "photo_capture" | "done";
+  result: TestResultResponse;
+  captureSequence: CaptureSequence | null;
+};
+
+function loadCompletedTestSnapshot(): CompletedTestSnapshot | null {
+  try {
+    const value = window.sessionStorage.getItem(COMPLETED_TEST_SNAPSHOT_KEY);
+    if (!value) return null;
+    const snapshot = JSON.parse(value) as CompletedTestSnapshot;
+    return snapshot?.result && (snapshot.step === "photo_capture" || snapshot.step === "done") ? snapshot : null;
+  } catch {
+    window.sessionStorage.removeItem(COMPLETED_TEST_SNAPSHOT_KEY);
+    return null;
+  }
+}
+
+function saveCompletedTestSnapshot(snapshot: CompletedTestSnapshot): void {
+  window.sessionStorage.setItem(COMPLETED_TEST_SNAPSHOT_KEY, JSON.stringify(snapshot));
+}
 
 function analyzerSourceLabel(type: string, fuelType: string, port: string): string {
   const brandByType: Record<string, string> = {
@@ -83,18 +106,19 @@ export default function RunTestPage() {
   const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
 
-  const [result, setResult] = useState<TestResultResponse | null>(null);
+  const [savedSnapshot] = useState(loadCompletedTestSnapshot);
+  const [result, setResult] = useState<TestResultResponse | null>(savedSnapshot?.result ?? null);
   const [gasLiveReadings, setGasLiveReadings] = useState<Record<string, number | null> | null>(null);
   const [gasStatusMessage, setGasStatusMessage] = useState("");
   const [gasSessionToken, setGasSessionToken] = useState<string | null>(null);
   const [isStoppingGas, setIsStoppingGas] = useState(false);
-  const [step, setStep] = useState<Step>("idle");
+  const [step, setStep] = useState<Step>(savedSnapshot?.step ?? "idle");
   const [errorMessage, setErrorMessage] = useState("");
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
   const [isCapturingPhoto, setIsCapturingPhoto] = useState(false);
   const [shutterFlash, setShutterFlash] = useState(false);
   const cameraRef = useRef<CameraStreamHandle>(null);
-  const [captureSequence, setCaptureSequence] = useState<CaptureSequence | null>(null);
+  const [captureSequence, setCaptureSequence] = useState<CaptureSequence | null>(savedSnapshot?.captureSequence ?? null);
   const activeToken = useRef<string | null>(null);
   const captureAbort = useRef<AbortController | null>(null);
   const cancelled = useRef(false);
@@ -102,9 +126,13 @@ export default function RunTestPage() {
   const [awaitingResult, setAwaitingResult] = useState(false);
 
   useEffect(() => () => {
-    cancelled.current = true;
-    captureAbort.current?.abort();
-    if (activeToken.current) void sidecarClient.abortTest(activeToken.current).catch(console.error);
+    // A completed result is durable in the sidecar. Navigation must not erase
+    // its photo/CEC workflow or abort an already-finished test.
+    if (activeToken.current) {
+      cancelled.current = true;
+      captureAbort.current?.abort();
+      void sidecarClient.abortTest(activeToken.current).catch(console.error);
+    }
   }, []);
 
   useEffect(() => () => {
@@ -248,6 +276,7 @@ export default function RunTestPage() {
       setResult(data);
       // RESULT FIRST: Show total average result, then prompt to capture image!
       setStep("photo_capture");
+      saveCompletedTestSnapshot({ step: "photo_capture", result: data, captureSequence: data.captureSequence ?? null });
       triggerAlert.success("Emission Test Complete", "Valid test readings recorded. Please capture vehicle photo verification.");
       queryClient.invalidateQueries({ queryKey: ["tests", "pending-ltms"] });
     },
@@ -329,6 +358,7 @@ export default function RunTestPage() {
         triggerAlert.success("Photo Verified", "Vehicle photo captured and digitally watermarked");
       }
       setStep("done");
+      saveCompletedTestSnapshot({ step: "done", result, captureSequence });
     } catch (err) {
       console.error("Photo capture failed:", err);
       triggerAlert.error("Photo Capture Warning", "Failed to upload photo to local storage");
@@ -339,6 +369,7 @@ export default function RunTestPage() {
   };
 
   const reset = () => {
+    window.sessionStorage.removeItem(COMPLETED_TEST_SNAPSHOT_KEY);
     setStep("idle");
     setResult(null);
     setErrorMessage("");
@@ -386,6 +417,7 @@ export default function RunTestPage() {
         setResult(data);
         triggerAlert.success("Gas Test Saved", "Latest gas reading recorded. Please capture vehicle photo.");
         setStep("photo_capture");
+        saveCompletedTestSnapshot({ step: "photo_capture", result: data, captureSequence: data.captureSequence ?? null });
         queryClient.invalidateQueries({ queryKey: ["tests", "pending-ltms"] });
       } catch (error) {
         const detail = (error as { response?: { data?: { detail?: unknown } } })

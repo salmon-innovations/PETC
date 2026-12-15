@@ -93,6 +93,9 @@ export interface DriverLookupResponse {
 
 export type LtmsSubmissionState =
   | "PASSED"
+  | "SUCCESS"
+  | "SUCCEEDED"
+  | "COMPLETED"
   | "FAILED_EVALUATION"
   | "ACTION_REQUIRED"
   | "DEFERRED"
@@ -108,19 +111,35 @@ export type LtmsSubmissionState =
   | "WAITING_FOR_LTMS";
 
 export function isLtmsSuccessState(state: string | null | undefined): boolean {
-  return state === "PASSED" || state === "ACCEPTED";
+  return ["PASSED", "ACCEPTED", "SUCCESS", "SUCCEEDED", "COMPLETED"].includes(normalizeLtmsState(state));
+}
+
+/** Cloud integrations have historically used several equivalent success words. */
+export function normalizeLtmsState(state: string | null | undefined): string {
+  return state?.trim().toUpperCase() ?? "";
 }
 
 export function isLtmsTerminalState(state: string | null | undefined): boolean {
-  return state === "PASSED" || state === "ACCEPTED"
-    || state === "FAILED_EVALUATION" || state === "ACTION_REQUIRED"
-    || state === "AUTH_BLOCKED" || state === "DEAD" || state === "REJECTED"
-    || state === "EXPIRED";
+  const normalized = normalizeLtmsState(state);
+  return isLtmsSuccessState(normalized)
+    || normalized === "FAILED_EVALUATION" || normalized === "ACTION_REQUIRED"
+    || normalized === "AUTH_BLOCKED" || normalized === "DEAD" || normalized === "REJECTED"
+    || normalized === "EXPIRED";
 }
 
 export function isLtmsNonterminalState(state: string | null | undefined): boolean {
-  return state === "PENDING" || state === "IN_FLIGHT" || state === "BLOCKED"
-    || state === "DEFERRED" || state === "RECONCILING" || state === "WAITING_FOR_LTMS";
+  const normalized = normalizeLtmsState(state);
+  return normalized === "PENDING" || normalized === "IN_FLIGHT" || normalized === "BLOCKED"
+    || normalized === "DEFERRED" || normalized === "RECONCILING" || normalized === "WAITING_FOR_LTMS";
+}
+
+export interface WorkstationIdentity {
+  hardwareSerial: string | null;
+  deviceFingerprint: string;
+  licenseKeyMasked: string;
+  licenseStatus: "Commissioned" | "Needs commissioning";
+  centerId: string | null;
+  laneNumber: number | null;
 }
 
 export interface LtmsSubmitResponse {
@@ -135,7 +154,13 @@ export interface LtmsSubmitResponse {
 export interface LtmsTechnicianOption {
   id: string;
   fullName: string;
+  tesdaCertNo: string;
   tesdaExpDate: string;
+}
+
+export interface AddressDirectoryEntry {
+  code: string;
+  name: string;
 }
 
 export interface SidecarApiError {
@@ -322,6 +347,34 @@ export const sidecarClient = {
       billingPastDueTotalCentavos: data.billing_past_due_total_centavos ?? null,
       billingPastDueInvoiceCount: data.billing_past_due_invoice_count ?? null,
     };
+  },
+
+  async getWorkstationIdentity(): Promise<WorkstationIdentity> {
+    const c = await client();
+    const { data } = await c.get("/api/v1/settings/workstation-identity");
+    return {
+      hardwareSerial: data.hardware_serial ?? null,
+      deviceFingerprint: data.device_fingerprint,
+      licenseKeyMasked: data.license_key_masked,
+      licenseStatus: data.license_status,
+      centerId: data.center_id ?? null,
+      laneNumber: data.lane_number ?? null,
+    };
+  },
+
+  async getAddressProvinces(): Promise<AddressDirectoryEntry[]> {
+    const c = await client();
+    return (await c.get("/api/v1/address-directory/provinces")).data;
+  },
+
+  async getAddressCities(provinceCode: string): Promise<AddressDirectoryEntry[]> {
+    const c = await client();
+    return (await c.get(`/api/v1/address-directory/provinces/${encodeURIComponent(provinceCode)}/cities-municipalities`)).data;
+  },
+
+  async getAddressBarangays(cityCode: string): Promise<AddressDirectoryEntry[]> {
+    const c = await client();
+    return (await c.get(`/api/v1/address-directory/cities-municipalities/${encodeURIComponent(cityCode)}/barangays`)).data;
   },
 
   async checkCommissioningAccess() {

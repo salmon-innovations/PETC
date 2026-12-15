@@ -42,7 +42,7 @@ public class PlatformSettingsService {
     public static final String BACKOFF_SECONDS = "submission.backoff_seconds";
 
     /** Fallbacks match the pre-V6 hardcoded values. */
-    private static final long DEFAULT_CHARGE = 8000L;
+    private static final long DEFAULT_CHARGE = 10000L;
     private static final long DEFAULT_LOW_BALANCE = 40000L;
     private static final int DEFAULT_GRACE_MINUTES = 120;
     private static final long DEFAULT_DEBT_FLOOR = -500000L;

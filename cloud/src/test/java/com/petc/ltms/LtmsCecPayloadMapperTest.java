@@ -44,6 +44,21 @@ class LtmsCecPayloadMapperTest {
     }
 
     @Test
+    void normalizesRegistryClassificationAliases() throws Exception {
+        JsonNode payload = payloadMapper.map(canonical("""
+                {
+                  "testDatetime": "2026-08-11T08:30:45+08:00",
+                  "inspection": { "purpose": "FOR_RENEWAL" },
+                  "vehicle": { "mvNo": "MV", "engineNo": "ENGINE", "chassisNo": "CHASSIS", "fuelType": "GAS", "classification": "FOR HIRE" },
+                  "owner": { "ownerType": "INDIVIDUAL", "firstName": "Ana", "lastName": "Santos", "address": "Quezon City" },
+                  "technician": { "technicianName": "Tech" }, "readings": {}
+                }
+                """), "CEC-CLASSIFICATION").payload();
+
+        assertThat(payload.at("/vehicle/classification").asText()).isEqualTo("FOR_HIRE");
+    }
+
+    @Test
     void mapsMotorcycleToGasAndDieselToOpacityWithNonApplicableReadingsNull() throws Exception {
         JsonNode motorcycle = payloadMapper.map(canonical("""
                 {

@@ -135,6 +135,46 @@ async function chooseAndInstallCommissioningFile(): Promise<CommissioningConfig 
   return config;
 }
 
+type ImportedHardwareUnlockKey = {
+  unlockKey: string;
+  expiresAt?: string;
+  laneId?: string;
+  laneNumber?: number;
+};
+
+async function chooseHardwareUnlockKeyFile(): Promise<ImportedHardwareUnlockKey | null> {
+  const result = await dialog.showOpenDialog({
+    title: "Select DIGIFLASH hardware unlock key file",
+    properties: ["openFile"],
+    filters: [{ name: "DIGIFLASH unlock key", extensions: ["digiflash-unlock.json"] }, { name: "JSON files", extensions: ["json"] }],
+  });
+  if (result.canceled || result.filePaths.length === 0) return null;
+
+  const contents = await fs.promises.readFile(result.filePaths[0], "utf8");
+  if (Buffer.byteLength(contents, "utf8") > 8 * 1024) {
+    throw new Error("The unlock-key file is too large.");
+  }
+  const parsed: unknown = JSON.parse(contents);
+  if (!parsed || typeof parsed !== "object") {
+    throw new Error("The selected file is not a DIGIFLASH hardware unlock key.");
+  }
+  const file = parsed as Record<string, unknown>;
+  const unlockKey = typeof file.unlockKey === "string" ? file.unlockKey.trim() : "";
+  if (
+    file.format !== "DIGIFLASH_HARDWARE_UNLOCK_KEY"
+    || file.version !== 1
+    || !/^PETC-UNLOCK-[A-Za-z0-9_-]{20,}$/.test(unlockKey)
+  ) {
+    throw new Error("The selected file is not a valid DIGIFLASH hardware unlock key.");
+  }
+  return {
+    unlockKey,
+    expiresAt: typeof file.expiresAt === "string" ? file.expiresAt : undefined,
+    laneId: typeof file.laneId === "string" ? file.laneId : undefined,
+    laneNumber: typeof file.laneNumber === "number" ? file.laneNumber : undefined,
+  };
+}
+
 async function loadOrCommission(): Promise<CommissioningConfig | null> {
   const configuredPath = process.env.PETC_CONFIG_FILE;
   const installedPath = path.join(app.getPath("userData"), "petc.properties");
@@ -155,7 +195,7 @@ async function loadOrCommission(): Promise<CommissioningConfig | null> {
 
   await dialog.showMessageBox({
     type: "info",
-    title: "Commission PETC Desktop",
+    title: "Commission DIGIFLASH",
     message: "A commissioning file is required",
     detail: "Download the center-specific petc.properties file from the PETC portal, then select it in the next window.",
   });
@@ -216,6 +256,17 @@ function createWindow(): void {
 
   if (kiosk) {
     Menu.setApplicationMenu(null);
+    // Keep the testing station above ordinary application windows. Windows
+    // still owns Alt+Tab and Task Manager, so those controls must be locked by
+    // Assigned Access/Shell Launcher on the workstation image.
+    mainWindow.setAlwaysOnTop(true, "screen-saver");
+    mainWindow.webContents.on("before-input-event", (event, input) => {
+      const key = input.key.toLowerCase();
+      const developerShortcut = input.control && input.shift && key === "i";
+      const reloadShortcut = (input.control && key === "r") || key === "f5";
+      const fullscreenShortcut = key === "f11";
+      if (developerShortcut || reloadShortcut || fullscreenShortcut) event.preventDefault();
+    });
     mainWindow.on("close", (event) => {
       if (!(app as any).isQuitting) {
         event.preventDefault();
@@ -232,6 +283,10 @@ function createWindow(): void {
       }, 150);
     });
     mainWindow.on("leave-full-screen", () => mainWindow?.setFullScreen(true));
+    mainWindow.on("restore", () => {
+      mainWindow?.setFullScreen(true);
+      mainWindow?.focus();
+    });
   }
 
   mainWindow.on("closed", () => {
@@ -257,8 +312,8 @@ ipcMain.handle("system:power", (_event, action: "restart" | "shutdown") => {
     throw new Error("Unsupported workstation power action.");
   }
   const args = action === "restart"
-    ? ["/r", "/t", "5", "/c", "PETC Desktop requested a restart"]
-    : ["/s", "/t", "5", "/c", "PETC Desktop requested shutdown"];
+    ? ["/r", "/t", "5", "/c", "DIGIFLASH requested a restart"]
+    : ["/s", "/t", "5", "/c", "DIGIFLASH requested shutdown"];
   const shutdown = spawn("shutdown.exe", args, { detached: true, stdio: "ignore" });
   shutdown.unref();
   return { scheduled: true };
@@ -288,6 +343,17 @@ ipcMain.handle("commissioning:import", async () => {
       imported: false,
       message: error instanceof Error ? error.message : String(error),
     };
+  }
+});
+
+/** Import a portal-generated one-time unlock key without writing it to disk. */
+ipcMain.handle("hardware-lock:import-key", async () => {
+  try {
+    const key = await chooseHardwareUnlockKeyFile();
+    return key ? { imported: true, ...key } : { imported: false, message: "Import cancelled." };
+  } catch (error) {
+    log.warn("Hardware unlock-key import failed", error);
+    return { imported: false, message: error instanceof Error ? error.message : String(error) };
   }
 });
 

@@ -80,6 +80,27 @@ public class AuthService {
         return new TokenResponse(access, refresh, userSummary(user, primaryRole));
     }
 
+    /** Authenticates a user using the tenant trusted by the issued desktop key. */
+    @Transactional
+    public TokenResponse loginForDesktop(String email, String password, String tenantId) {
+        var user = userRepo.findByEmailAndTenantId(email.trim().toLowerCase(), java.util.UUID.fromString(tenantId))
+                .orElseThrow(() -> new AuthException("Invalid credentials"));
+        if (!passwordEncoder.matches(password, user.getPasswordHash())) {
+            throw new AuthException("Invalid credentials");
+        }
+        if (!user.isActive()) {
+            throw new AuthException("Account disabled");
+        }
+        centerAccess.requireEligible(user.getTenantId());
+
+        String primaryRole = user.getPrimaryRole();
+        String access = jwtService.generateAccessToken(
+                user.getId().toString(), user.getTenantId().toString(), user.getEmail(), primaryRole);
+        String refresh = jwtService.generateRefreshToken(user.getId().toString(), user.getTenantId().toString());
+        tokenRepo.saveRefreshToken(user.getId(), user.getTenantId(), refresh);
+        return new TokenResponse(access, refresh, userSummary(user, primaryRole));
+    }
+
     @Transactional
     public TokenResponse refresh(String rawRefreshToken) {
         var stored = tokenRepo.findByRawToken(rawRefreshToken)
