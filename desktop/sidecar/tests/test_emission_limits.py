@@ -10,6 +10,13 @@ def test_motorcycle_gas_limits_follow_posted_model_year_bands() -> None:
     assert _gas_limits("MOTORCYCLE", 2017) == (2.5, 1000.0)
 
 
+def test_tricycle_uses_motorcycle_gas_limits() -> None:
+    readings = {"co_pct": 0.99, "hc_ppm": 458}
+
+    assert _gas_limits("TRICYCLE", 2010) == (3.5, 4500.0)
+    assert _evaluated_pass_fail(FuelType.GAS, readings, None, "TRICYCLE", 2010) is True
+
+
 def test_cartesykj_motorcycle_frame_is_not_evaluated_as_four_wheel_gas() -> None:
     readings = {"co_pct": 1.0, "hc_ppm": 737}
 

@@ -53,7 +53,10 @@ def _gas_limits(vehicle_type: str | None, year_model: int | None) -> tuple[float
     "2017 - onwards" labels.
     """
     year = year_model or 0
-    if (vehicle_type or "").upper() == "MOTORCYCLE":
+    # A tricycle is tested under the GAS MOTOR limits.  LTMS still receives
+    # its official vehicle type as TRICYCLE (and its W/ SIDECAR configuration),
+    # but it must never be evaluated using the four-wheel table.
+    if (vehicle_type or "").upper() in {"MOTORCYCLE", "TRICYCLE"}:
         if year >= 2017:
             return 2.5, 1000.0
         if year >= 2008:
