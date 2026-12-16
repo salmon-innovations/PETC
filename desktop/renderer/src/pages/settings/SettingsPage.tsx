@@ -501,6 +501,16 @@ function CameraHardwareSection() {
 }
 
 function PrinterHardwareSection() {
+  // CECs are A4 PDFs printed by the Windows PDF handler. They are not
+  // thermal receipts, so probing a serial ESC/POS COM port here is both
+  // unnecessary and misleading for ordinary USB/network printers.
+  return <Panel icon={<Printer size={24} weight="fill" />} title="CEC Printer" subtitle="CEC certificates use the Windows default printer.">
+    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700 space-y-2">
+      <p className="font-semibold">No COM-port or baud-rate setup is required for CEC printing.</p>
+      <p>Select the correct default printer in <span className="font-semibold">Windows Settings → Bluetooth &amp; devices → Printers &amp; scanners</span>. When you click <span className="font-semibold">Print CEC</span>, Windows sends the A4 certificate to that printer.</p>
+    </div>
+  </Panel>;
+
   const queryClient = useQueryClient();
   const { data: saved } = useQuery({ queryKey: ["printer-settings"], queryFn: sidecarClient.getPrinterSettings });
   const [form, setForm] = useState<PrinterSettings>({ type: "mock", port: "COM1", baud: 9600 });
