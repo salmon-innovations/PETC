@@ -1,5 +1,5 @@
 from petc.analyzer.base import FuelType
-from petc.api.server import _diesel_k_limit, _evaluated_pass_fail, _gas_limits, _psgc_entries, _require_desktop_capability
+from petc.api.server import _diesel_k_limit, _evaluated_pass_fail, _gas_limits, _gas_verdict_needs_vehicle_context, _psgc_entries, _require_desktop_capability
 from petc.cec.pdf import _manila_time, _vehicle_type_label
 from datetime import datetime, timezone
 
@@ -22,6 +22,13 @@ def test_2016_motorcycle_with_hc_660_passes_the_gas_motor_threshold() -> None:
 
     assert _evaluated_pass_fail(FuelType.GAS, readings, None, None, None) is False
     assert _evaluated_pass_fail(FuelType.GAS, readings, None, "MOTORCYCLE", 2016) is True
+
+
+def test_manual_gas_capture_defers_verdict_without_vehicle_context() -> None:
+    assert _gas_verdict_needs_vehicle_context(FuelType.GAS, None, None, None) is True
+    assert _gas_verdict_needs_vehicle_context(FuelType.GAS, None, "MOTORCYCLE", 2022) is False
+    assert _gas_verdict_needs_vehicle_context(FuelType.GAS, True, None, None) is False
+    assert _gas_verdict_needs_vehicle_context(FuelType.DIESEL, None, None, None) is False
 
 
 def test_four_wheel_gas_limits_follow_posted_model_year_bands() -> None:

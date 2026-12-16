@@ -462,6 +462,8 @@ export default function RunTestPage() {
   const totalAverageK =
     captureSequence?.average ??
     (result?.readings?.k != null ? result.readings.k : null);
+  const verdictPending = result?.passFail === null;
+  const resultPassed = result?.passFail === true;
 
   return (
     <motion.div
@@ -761,20 +763,28 @@ export default function RunTestPage() {
             {/* Header: Result First Banner */}
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-6">
               <div className="flex items-center gap-4">
-                <div className="w-14 h-14 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-600 shadow-sm flex-shrink-0">
-                  <CheckCircle size={32} weight="fill" />
+                <div className={clsx(
+                  "w-14 h-14 rounded-2xl border flex items-center justify-center shadow-sm flex-shrink-0",
+                  verdictPending ? "bg-amber-500/10 border-amber-500/30 text-amber-600" : resultPassed ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-600" : "bg-red-500/10 border-red-500/30 text-red-600",
+                )}>
+                  {verdictPending ? <WarningCircle size={32} weight="fill" /> : <CheckCircle size={32} weight="fill" />}
                 </div>
                 <div>
                   <div className="flex items-center gap-3">
                     <h2 className="text-2xl font-black text-slate-900">
                       {isDiesel ? "Opacity Test Complete" : "Gas Emission Test Complete"}
                     </h2>
-                    <span className="rounded-full bg-emerald-100 text-emerald-800 text-xs font-black px-3 py-1 border border-emerald-200">
-                      PASSED
+                    <span className={clsx(
+                      "rounded-full text-xs font-black px-3 py-1 border",
+                      verdictPending ? "bg-amber-100 text-amber-800 border-amber-200" : resultPassed ? "bg-emerald-100 text-emerald-800 border-emerald-200" : "bg-red-100 text-red-800 border-red-200",
+                    )}>
+                      {verdictPending ? "VERDICT PENDING" : resultPassed ? "PASSED" : "FAILED"}
                     </span>
                   </div>
                   <p className="text-sm text-slate-500 font-medium mt-1">
-                    {isDiesel
+                    {verdictPending
+                      ? "Gas reading captured. Enter vehicle type and year model in LTMS Upload to evaluate the correct legal limit."
+                      : isDiesel
                       ? "Total average calculated. Proceed to vehicle photo verification."
                       : "Gas emission reading captured. Proceed to vehicle photo verification."}
                   </p>

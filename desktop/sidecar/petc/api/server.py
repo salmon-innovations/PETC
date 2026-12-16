@@ -142,6 +142,27 @@ def _evaluated_pass_fail(
     except (KeyError, TypeError, ValueError):
         return None
 
+
+def _gas_verdict_needs_vehicle_context(
+    fuel_type: FuelType | str,
+    analyzer_value: bool | None,
+    vehicle_type: str | None,
+    year_model: int | None,
+) -> bool:
+    """Defer a software gas verdict until the relevant limits are known.
+
+    Some analyzers, including the CARTESYKJ MQ-550, provide readings but no
+    verdict.  A manual test has no vehicle type/model until the LTMS wizard,
+    so applying the four-wheel fallback at capture time would create a false
+    failure and an unnecessary one-hour retest lock.
+    """
+    fuel = fuel_type.value if isinstance(fuel_type, FuelType) else fuel_type
+    return (
+        str(fuel).upper() == FuelType.GAS.value
+        and analyzer_value is None
+        and (not str(vehicle_type or "").strip() or year_model is None)
+    )
+
 app = FastAPI(title="PETC Sidecar", version="0.1.0")
 
 # Keep the operator on the submission screen for the normal LTMS round-trip.
@@ -1251,8 +1272,14 @@ def get_result(
                 )
 
         test.fuel_type = result.fuel_type.value
-        persisted_pass_fail = _evaluated_pass_fail(
-            result.fuel_type, readings, result.pass_fail, test.vehicle_type, test.year_model,
+        persisted_pass_fail = (
+            None
+            if _gas_verdict_needs_vehicle_context(
+                result.fuel_type, result.pass_fail, test.vehicle_type, test.year_model,
+            )
+            else _evaluated_pass_fail(
+                result.fuel_type, readings, result.pass_fail, test.vehicle_type, test.year_model,
+            )
         )
         test.pass_fail = persisted_pass_fail
         test.analyzer_serial = result.serial_no
