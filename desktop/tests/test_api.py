@@ -624,6 +624,9 @@ def test_reconciling_submission_can_save_a_local_correction_without_replay(clien
     }
     from petc.db.models import LtmsSubmission
     from petc.db.session import SessionLocal
+    from petc.submissions import workstation
+
+    monkeypatch.setattr(workstation, "physical_system_drive_serial", lambda: "PETC-SYSTEM-DISK-RECON")
 
     with SessionLocal() as session:
         session.add(LtmsSubmission(
@@ -646,6 +649,7 @@ def test_reconciling_submission_can_save_a_local_correction_without_replay(clien
         saved_payload = json.loads(saved.payload_json)
         assert saved_payload["vehicle"]["bodyType"] == "SEDAN"
         assert saved_payload["readings"] == detail["readings"]
+        assert saved_payload["hddserial"] == "PETC-SYSTEM-DISK-RECON"
 
     from petc import cloud_client as cc
     from petc.api import server
@@ -665,7 +669,9 @@ def test_reconciling_submission_can_save_a_local_correction_without_replay(clien
     with SessionLocal() as session:
         replayed = session.get(LtmsSubmission, "reconciling-submission")
         assert replayed.state == "PENDING"
-        assert json.loads(replayed.payload_json)["reconciliation"]["authorized"] is True
+        replayed_payload = json.loads(replayed.payload_json)
+        assert replayed_payload["reconciliation"]["authorized"] is True
+        assert replayed_payload["hddserial"] == "PETC-SYSTEM-DISK-RECON"
 
 
 @pytest.mark.parametrize("profile", ["dev", "production"])

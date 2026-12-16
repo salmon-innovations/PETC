@@ -2120,6 +2120,8 @@ def save_reconciliation_draft(submission_id: str, req: ReconciliationRequest) ->
     """Save a correction, or requeue it after explicit LTMS IT authorization."""
     from ..db.session import SessionLocal
     from ..db.models import EmissionTest, LtmsSubmission
+    from ..submissions.reconciler import get_cached_lane_status
+    from ..submissions.workstation import physical_system_drive_serial
 
     if req.reupload and not req.reason.strip():
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "An LTMS IT authorization note is required before re-upload")
@@ -2128,6 +2130,12 @@ def save_reconciliation_draft(submission_id: str, req: ReconciliationRequest) ->
         if not cc.is_available():
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "An authenticated cloud connection is required to re-upload this reconciliation")
     payload, _center_id = _canonical_submission_payload(req.payload)
+    # The edit wizard only sends operator-editable fields. Reattach the
+    # workstation-bound IRDS identity and current credential-bound lane before
+    # saving or replaying, exactly as a normal submission does. Never let a
+    # reconciliation edit erase these mandatory, non-editable fields.
+    payload = _apply_authoritative_lane_identity(payload, get_cached_lane_status())
+    payload["hddserial"] = physical_system_drive_serial()
     with SessionLocal() as session:
         submission = session.get(LtmsSubmission, submission_id)
         if submission is None:
