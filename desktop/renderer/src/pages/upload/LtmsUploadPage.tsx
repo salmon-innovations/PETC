@@ -292,6 +292,7 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
     orNo: "",
   });
   const [lookup, setLookup] = useState<VehicleLookupResponse | null>(null);
+  const [reconciliationReplay, setReconciliationReplay] = useState({ authorized: false, reason: "" });
   const restoredReconciliationSubmission = useRef<string | null>(null);
 
   const qc = useQueryClient();
@@ -364,11 +365,19 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
 
   const submitMutation = useMutation<LtmsSubmitResponse>({
     mutationFn: () => isReconciling && test.submissionId
-      ? sidecarClient.saveReconciliationDraft(test.submissionId, payload)
+      ? sidecarClient.saveReconciliationDraft(test.submissionId, payload, {
+          reupload: reconciliationReplay.authorized,
+          reason: reconciliationReplay.reason,
+        })
       : sidecarClient.submitUpload(payload),
     onSuccess: (res) => {
       if (isReconciling) {
-        triggerAlert.edit("LTMS reconciliation draft saved", "The corrected details were saved locally. Complete the CEC correction in LTMS; DIGIFLASH will not replay this record.");
+        triggerAlert.edit(
+          reconciliationReplay.authorized ? "LTMS correction re-upload queued" : "LTMS reconciliation draft saved",
+          reconciliationReplay.authorized
+            ? "The IT-authorized CEC/OR correction was re-uploaded using the same test record."
+            : "The corrected details were saved locally. No LTMS replay was sent.",
+        );
       } else if (isLtmsSuccessState(res.state)) {
         triggerAlert.success("LTMS Submission Accepted", `Test record for ${test.plateNumber} was accepted by LTMS.`);
       } else if (isLtmsNonterminalState(res.state)) {
@@ -520,6 +529,8 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
               isError={submitMutation.isError}
               error={submitMutation.error}
               isReconciling={isReconciling}
+              reconciliationReplay={reconciliationReplay}
+              onReconciliationReplayChange={setReconciliationReplay}
               onBack={goBack}
               onDone={onDone}
               onSubmit={() => submitMutation.mutate()}
@@ -866,13 +877,15 @@ function PhotoThumb({ photoId }: { photoId: string }) {
   );
 }
 
-function ReviewStep({ payload, result, isPending, isError, error, isReconciling, onBack, onDone, onSubmit }: {
+function ReviewStep({ payload, result, isPending, isError, error, isReconciling, reconciliationReplay, onReconciliationReplayChange, onBack, onDone, onSubmit }: {
   payload: Record<string, unknown>;
   result?: LtmsSubmitResponse;
   isPending: boolean;
   isError: boolean;
   error: unknown;
   isReconciling: boolean;
+  reconciliationReplay: { authorized: boolean; reason: string };
+  onReconciliationReplayChange: (value: { authorized: boolean; reason: string }) => void;
   onBack: () => void;
   onDone: () => void;
   onSubmit: () => void;
@@ -903,7 +916,7 @@ function ReviewStep({ payload, result, isPending, isError, error, isReconciling,
           <div className="w-16 h-16 rounded-2xl bg-purple-100 flex items-center justify-center text-purple-700 mx-auto shadow-inner">
             <Check size={32} weight="bold" />
           </div>
-          <p className="text-xl font-black text-purple-900">Reconciliation Draft Saved</p>
+          <p className="text-xl font-black text-purple-900">{result.state === "RECONCILING" ? "Reconciliation Draft Saved" : "Correction Re-upload Queued"}</p>
           <p className="text-sm text-purple-800 max-w-md mx-auto leading-relaxed">
             {result.statusMessage ?? "The corrected details were saved locally. Complete the CEC correction in LTMS; this record was not resent."}
           </p>
@@ -975,10 +988,10 @@ function ReviewStep({ payload, result, isPending, isError, error, isReconciling,
 
   return (
     <section className="bg-white rounded-3xl border border-slate-200/90 shadow-sm p-7 space-y-6">
-      <StepHeading title={isReconciling ? "Step 6 - Review & Save Reconciliation Draft" : "Step 6 - Review Summary & Confirm Transmission"} />
+      <StepHeading title={isReconciling ? "Step 6 - Review Reconciliation Correction" : "Step 6 - Review Summary & Confirm Transmission"} />
       {isReconciling && (
         <div className="rounded-2xl border border-purple-200 bg-purple-50 px-4 py-3 text-sm text-purple-900">
-          This LTMS result is uncertain. Saving preserves your corrections on this workstation for the IT reconciliation, but does not resend the CEC to LTMS.
+          This LTMS result is uncertain. You can save a draft, or re-upload the corrected CEC/OR only after LTMS IT has authorized it. The re-upload keeps this same test record and does not run another test.
         </div>
       )}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5 text-sm">
@@ -1010,10 +1023,32 @@ function ReviewStep({ payload, result, isPending, isError, error, isReconciling,
           {sidecarErrorMessage(error)}
         </div>
       )}
+      {isReconciling && (
+        <div className="rounded-2xl border border-purple-200 bg-purple-50 p-4 space-y-3">
+          <label className="flex items-start gap-3 text-sm font-semibold text-purple-950 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={reconciliationReplay.authorized}
+              onChange={(event) => onReconciliationReplayChange({ ...reconciliationReplay, authorized: event.target.checked })}
+              className="mt-1 h-4 w-4"
+            />
+            LTMS IT authorized this corrected CEC/OR to be uploaded again using the same test record.
+          </label>
+          {reconciliationReplay.authorized && (
+            <textarea
+              value={reconciliationReplay.reason}
+              onChange={(event) => onReconciliationReplayChange({ ...reconciliationReplay, reason: event.target.value })}
+              placeholder="LTMS IT authorization or correction reference"
+              className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-sm"
+              rows={2}
+            />
+          )}
+        </div>
+      )}
       <div className="flex justify-between items-center pt-2">
         <button
           onClick={onBack}
-          disabled={isPending}
+          disabled={isPending || (isReconciling && reconciliationReplay.authorized && !reconciliationReplay.reason.trim())}
           className="rounded-2xl border border-slate-300 bg-white px-6 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50 min-h-[44px] cursor-pointer"
         >
           Back
@@ -1024,7 +1059,7 @@ function ReviewStep({ payload, result, isPending, isError, error, isReconciling,
           className="inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-8 py-3 text-base font-black text-white hover:bg-emerald-500 disabled:opacity-50 min-h-[48px] shadow-lg cursor-pointer"
         >
           <CloudArrowUp size={20} weight="fill" />
-          <span>{isPending ? "Saving…" : isReconciling ? "Save reconciliation draft" : "Transmit to LTMS"}</span>
+          <span>{isPending ? "Saving…" : isReconciling ? (reconciliationReplay.authorized ? "Re-upload corrected CEC to LTMS" : "Save reconciliation draft") : "Transmit to LTMS"}</span>
         </button>
       </div>
     </section>

@@ -28,7 +28,7 @@ class SubmissionsControllerTest {
         var context = new CenterKeyValidator.CenterContext(
                 "tenant-a", "center-a", "Center A", "lane-a", 1, true, 80, "ACTIVE", null);
         when(validator.validateContext("key-a")).thenReturn(context);
-        when(service.enqueue("tenant-a", "lane-a", "center-a", "test-a", Map.of("value", "x")))
+        when(service.enqueue("tenant-a", "lane-a", "center-a", "test-a", Map.of("value", "x"), false, null))
                 .thenReturn("submission-a");
         var controller = new SubmissionsController(service, validator);
 
@@ -37,7 +37,7 @@ class SubmissionsControllerTest {
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
         verify(validator).requireMatchingCenter(context, "center-a");
-        verify(service).enqueue("tenant-a", "lane-a", "center-a", "test-a", Map.of("value", "x"));
+        verify(service).enqueue("tenant-a", "lane-a", "center-a", "test-a", Map.of("value", "x"), false, null);
     }
 
     @Test
@@ -45,7 +45,7 @@ class SubmissionsControllerTest {
         var context = new CenterKeyValidator.CenterContext(
                 "tenant-a", "center-a", "Center A", "lane-a", 1, true, 80, "ACTIVE", null);
         when(validator.validateContext("key-a")).thenReturn(context);
-        when(service.enqueue("tenant-a", "lane-a", "center-a", "test-a", Map.of("value", "x")))
+        when(service.enqueue("tenant-a", "lane-a", "center-a", "test-a", Map.of("value", "x"), false, null))
                 .thenReturn("submission-a");
         var mvc = MockMvcBuilders.standaloneSetup(new SubmissionsController(service, validator)).build();
 
@@ -56,5 +56,23 @@ class SubmissionsControllerTest {
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.submissionId").value("submission-a"));
         verify(validator, never()).requireMatchingCenter(any(), any());
+    }
+
+    @Test
+    void authorizedReconciliationReplayIsForwardedToTheSubmissionService() {
+        var context = new CenterKeyValidator.CenterContext(
+                "tenant-a", "center-a", "Center A", "lane-a", 1, true, 80, "ACTIVE", null);
+        when(validator.validateContext("key-a")).thenReturn(context);
+        when(service.enqueue("tenant-a", "lane-a", "center-a", "test-a", Map.of("value", "x"),
+                true, "LTMS IT ticket 123"))
+                .thenReturn("submission-a");
+        var controller = new SubmissionsController(service, validator);
+
+        var response = controller.submit("key-a", new SubmissionsController.SubmitRequest(
+                "center-a", "test-a", Map.of("value", "x"), true, "LTMS IT ticket 123"));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+        verify(service).enqueue("tenant-a", "lane-a", "center-a", "test-a", Map.of("value", "x"),
+                true, "LTMS IT ticket 123");
     }
 }

@@ -47,7 +47,8 @@ public class SubmissionsController {
             keyValidator.requireMatchingCenter(center, req.centerId());
         }
         String submissionId = service.enqueue(
-                center.tenantId(), center.laneId(), center.centerId(), req.testId(), req.payload());
+                center.tenantId(), center.laneId(), center.centerId(), req.testId(), req.payload(),
+                Boolean.TRUE.equals(req.reconciliationReplay()), req.reconciliationNote());
         return ResponseEntity.status(HttpStatus.ACCEPTED)
                 .body(new SubmitResponse(submissionId, "PENDING"));
     }
@@ -87,8 +88,14 @@ public class SubmissionsController {
     record SubmitRequest(
             String centerId,
             @NotBlank String testId,
-            @NotNull Map<String, Object> payload
-    ) {}
+            @NotNull Map<String, Object> payload,
+            Boolean reconciliationReplay,
+            String reconciliationNote
+    ) {
+        SubmitRequest(String centerId, String testId, Map<String, Object> payload) {
+            this(centerId, testId, payload, false, null);
+        }
+    }
 
     record SubmitResponse(String submissionId, String state) {}
 

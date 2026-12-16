@@ -91,6 +91,14 @@ public class SubmissionService {
     @Transactional
     public String enqueue(String tenantId, String laneId, String centerId,
                           String testId, Map<String, Object> payload) {
+        return enqueue(tenantId, laneId, centerId, testId, payload, false, null);
+    }
+
+    /** Requeues a RECONCILING row only after an explicitly authorized correction. */
+    @Transactional
+    public String enqueue(String tenantId, String laneId, String centerId,
+                          String testId, Map<String, Object> payload,
+                          boolean reconciliationReplay, String reconciliationNote) {
         try {
             requireTodayTest(payload);
             String payloadJson = mapper.writeValueAsString(payload);
@@ -98,6 +106,29 @@ public class SubmissionService {
             BillingService.BillingSnapshot billingSnapshot = billing == null
                     ? new BillingService.BillingSnapshot(BillingMode.PREPAID, 1)
                     : billing.snapshotFor(tenantId);
+            if (reconciliationReplay) {
+                if (reconciliationNote == null || reconciliationNote.isBlank()) {
+                    throw new IllegalArgumentException("LTMS IT authorization note is required for a reconciliation re-upload");
+                }
+                List<String> rows = jdbc.query("""
+                        UPDATE submissions
+                           SET state = 'PENDING', payload = ?::jsonb, attempts = 0, cec_number = NULL,
+                               certificate_no = NULL, or_no = NULL, ltms_inbox_id = NULL,
+                               rejection_reason = NULL, ltms_error_code = NULL, ltms_error_message = NULL,
+                               ltms_reasons = '[]'::jsonb, reconciliation_status = 'IN_PROGRESS',
+                               claim_lease_until = NULL, claimed_at = NULL, next_attempt_at = now()
+                         WHERE tenant_id = ?::uuid AND lane_id = ?::uuid AND test_id = ?
+                           AND state = 'RECONCILING'
+                        RETURNING id::text
+                        """, (rs, rowNum) -> rs.getString(1), payloadJson, tenantId, laneId, testId);
+                if (rows.isEmpty()) {
+                    throw new IllegalStateException("The submission is no longer RECONCILING and cannot be re-uploaded");
+                }
+                String submissionId = rows.getFirst();
+                audit.recordSystem(tenantId, "SUBMISSION_RECONCILIATION_REQUEUED", "submission", submissionId,
+                        Map.of("testId", testId, "reason", reconciliationNote.trim()));
+                return submissionId;
+            }
             String submissionId = jdbc.queryForObject("""
                     INSERT INTO submissions
                         (tenant_id, lane_id, center_id, test_id, payload,

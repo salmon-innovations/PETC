@@ -593,7 +593,7 @@ def test_upload_submit_accepts_full_wizard_payload(client, fuel_type, plate_numb
             }
 
 
-def test_reconciling_submission_can_save_a_local_correction_without_replay(client):
+def test_reconciling_submission_can_save_a_local_correction_without_replay(client, monkeypatch):
     start = client.post(
         "/test/start",
         json={"operator_id": "op1", "plate_number": "RECON123", "fuel_type": "GAS"},
@@ -646,6 +646,26 @@ def test_reconciling_submission_can_save_a_local_correction_without_replay(clien
         saved_payload = json.loads(saved.payload_json)
         assert saved_payload["vehicle"]["bodyType"] == "SEDAN"
         assert saved_payload["readings"] == detail["readings"]
+
+    from petc import cloud_client as cc
+    from petc.api import server
+
+    monkeypatch.setattr(cc, "is_available", lambda: True)
+    monkeypatch.setattr(cc, "get_client", lambda: object())
+    monkeypatch.setattr(server, "_dispatch_and_wait_for_cloud", lambda submission_id, cloud: {
+        "state": "WAITING_FOR_LTMS", "submissionId": submission_id, "queued": True,
+    })
+    replay = client.put("/api/v1/upload/reconcile/reconciling-submission", json={
+        "payload": payload,
+        "reupload": True,
+        "reason": "LTMS IT authorized corrected OR and CEC re-upload",
+    })
+    assert replay.status_code == 200
+    assert replay.json()["state"] == "WAITING_FOR_LTMS"
+    with SessionLocal() as session:
+        replayed = session.get(LtmsSubmission, "reconciling-submission")
+        assert replayed.state == "PENDING"
+        assert json.loads(replayed.payload_json)["reconciliation"]["authorized"] is True
 
 
 @pytest.mark.parametrize("profile", ["dev", "production"])

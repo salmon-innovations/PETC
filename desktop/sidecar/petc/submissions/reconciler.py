@@ -500,7 +500,13 @@ class SubmissionReconciler:
                     "s3Key": presign.s3_key,
                     "sha256": digest,
                 }
-            created = cloud.create_submission("" if lane_id else (center_id or ""), test_id, payload)
+            reconciliation = payload.get("reconciliation")
+            replay = isinstance(reconciliation, dict) and reconciliation.get("authorized") is True
+            created = cloud.create_submission(
+                "" if lane_id else (center_id or ""), test_id, payload,
+                reconciliation_replay=replay,
+                reconciliation_note=str(reconciliation.get("reason", "")) if replay else None,
+            )
             with SessionLocal() as session:
                 sub = session.get(LtmsSubmission, submission_id)
                 if sub:

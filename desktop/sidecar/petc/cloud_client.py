@@ -267,7 +267,9 @@ class CloudClient:
 
     # ── submissions ───────────────────────────────────────────────────────
 
-    def create_submission(self, center_id: str, test_id: str, payload: dict) -> SubmissionCreated:
+    def create_submission(self, center_id: str, test_id: str, payload: dict, *,
+                          reconciliation_replay: bool = False,
+                          reconciliation_note: str | None = None) -> SubmissionCreated:
         """Enqueue the test bundle for cloud-side LTMS submission."""
         # The authenticated lane credential is authoritative.  centerId is
         # retained only for pre-lane cloud compatibility and omitted for a
@@ -278,6 +280,9 @@ class CloudClient:
         }
         if center_id:
             body["centerId"] = center_id
+        if reconciliation_replay:
+            body["reconciliationReplay"] = True
+            body["reconciliationNote"] = reconciliation_note or ""
         try:
             resp = self._post("/api/submissions", body)
         except httpx.HTTPStatusError as exc:

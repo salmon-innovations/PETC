@@ -467,6 +467,11 @@ class VehicleLookupRequest(BaseModel):
 class UploadSubmitRequest(BaseModel):
     payload: dict
 
+
+class ReconciliationRequest(UploadSubmitRequest):
+    reupload: bool = False
+    reason: str = ""
+
 @app.get("/ltms/technicians")
 def ltms_technicians() -> list[dict]:
     """Cloud-approved, active technician directory for Step 4 and CEC printing."""
@@ -2084,17 +2089,17 @@ def submit_upload_v1(
 
 
 @app.put("/api/v1/upload/reconcile/{submission_id}")
-def save_reconciliation_draft(submission_id: str, req: UploadSubmitRequest) -> dict:
-    """Persist an operator correction for an uncertain LTMS result without replaying it.
-
-    A RECONCILING submission may already have committed at LTMS.  The desktop
-    must therefore keep the corrected source data for IT review and later CEC
-    rendering, but it must never create another cloud/LTMS request from this
-    action.
-    """
+def save_reconciliation_draft(submission_id: str, req: ReconciliationRequest) -> dict:
+    """Save a correction, or requeue it after explicit LTMS IT authorization."""
     from ..db.session import SessionLocal
     from ..db.models import EmissionTest, LtmsSubmission
 
+    if req.reupload and not req.reason.strip():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "An LTMS IT authorization note is required before re-upload")
+    if req.reupload:
+        from .. import cloud_client as cc
+        if not cc.is_available():
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "An authenticated cloud connection is required to re-upload this reconciliation")
     payload, _center_id = _canonical_submission_payload(req.payload)
     with SessionLocal() as session:
         submission = session.get(LtmsSubmission, submission_id)
@@ -2133,12 +2138,28 @@ def save_reconciliation_draft(submission_id: str, req: UploadSubmitRequest) -> d
             "reasons": payload.get("verdict", {}).get("reasons", []),
         }
         _validate_submission_payload(payload, test, saved_readings, len(test.photos))
+        if req.reupload:
+            payload["reconciliation"] = {
+                "authorized": True,
+                "reason": req.reason.strip(),
+                "requestedAt": datetime.now(timezone.utc).isoformat(),
+            }
         submission.payload_json = json.dumps(payload, default=str)
-        _audit(session, "LTMS_RECONCILIATION_DRAFT_SAVED", "ltms_submission", submission.id, {
+        _audit(session, "LTMS_RECONCILIATION_REUPLOAD_AUTHORIZED" if req.reupload else "LTMS_RECONCILIATION_DRAFT_SAVED", "ltms_submission", submission.id, {
             "testId": test.id,
             "state": submission.state,
+            "reason": req.reason.strip() if req.reupload else None,
         }, test.operator_id)
+        if req.reupload:
+            submission.state = "PENDING"
+            submission.cloud_submission_id = None
+            submission.attempts = 0
+            submission.next_retry = datetime.now(timezone.utc).replace(tzinfo=None)
+            submission.last_error = "IT-authorized correction queued for LTMS re-upload"
         session.commit()
+
+    if req.reupload:
+        return _dispatch_and_wait_for_cloud(submission_id, cc.get_client())
 
     return _local_submission_response(
         submission_id,
