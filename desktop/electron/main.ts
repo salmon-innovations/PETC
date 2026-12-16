@@ -232,6 +232,22 @@ function killSidecar(): void {
 
 // ── window ─────────────────────────────────────────────────────────────────
 let mainWindow: BrowserWindow | null = null;
+// The Windows print chooser belongs above the kiosk window.  The renderer
+// enables this only while a CEC PDF preview is open, then restores kiosk focus
+// as soon as the preview is closed.
+let nativeDialogMode = false;
+
+function setNativeDialogMode(active: boolean): void {
+  nativeDialogMode = active;
+  if (!mainWindow || !isKioskMode()) return;
+  if (active) {
+    mainWindow.setAlwaysOnTop(false);
+    return;
+  }
+  mainWindow.setAlwaysOnTop(true, "screen-saver");
+  mainWindow.webContents.setZoomFactor(WORKSTATION_ZOOM_FACTOR);
+  mainWindow.focus();
+}
 
 function isKioskMode(): boolean {
   if (!app.isPackaged || !commissioningConfig) return false;
@@ -307,7 +323,7 @@ function createWindow(): void {
     // window should immediately reclaim focus after the operator switches away.
     mainWindow.on("blur", () => {
       setTimeout(() => {
-        if (mainWindow && !mainWindow.isFocused() && !(app as any).isQuitting) {
+        if (mainWindow && !mainWindow.isFocused() && !nativeDialogMode && !(app as any).isQuitting) {
           mainWindow.focus();
         }
       }, 150);
@@ -332,6 +348,9 @@ ipcMain.handle("sidecar:url", () => `http://127.0.0.1:${sidecarPort}`);
 /** Renderer asks for the app data directory (for DB file path display) */
 ipcMain.handle("app:userData", () => app.getPath("userData"));
 ipcMain.handle("commissioning:token", () => commissioningToken);
+ipcMain.handle("window:native-dialog-mode", (_event, active: boolean) => {
+  setNativeDialogMode(active === true);
+});
 
 /** Controlled workstation power actions for an installed PETC kiosk. */
 ipcMain.handle("system:power", (_event, action: "restart" | "shutdown") => {

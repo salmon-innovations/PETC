@@ -8,6 +8,7 @@ window.petcBridge = {
   openPath: () => Promise.resolve(""),
   importCommissioning: () => Promise.resolve({ imported: false, message: "Import cancelled." }),
   importHardwareUnlockKey: () => Promise.resolve({ imported: false, message: "Import cancelled." }),
+  setNativeDialogMode: () => Promise.resolve(),
   requestPower: () => Promise.resolve({ scheduled: true }),
   onUpdateAvailable: () => () => {},
   onUpdateReady: () => () => {},

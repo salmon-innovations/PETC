@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld("petcBridge", {
     ipcRenderer.invoke("commissioning:import"),
   importHardwareUnlockKey: (): Promise<{ imported: boolean; message?: string; unlockKey?: string; expiresAt?: string; laneId?: string; laneNumber?: number }> =>
     ipcRenderer.invoke("hardware-lock:import-key"),
+  setNativeDialogMode: (active: boolean): Promise<void> =>
+    ipcRenderer.invoke("window:native-dialog-mode", active),
   requestPower: (action: "restart" | "shutdown"): Promise<{ scheduled: boolean }> =>
     ipcRenderer.invoke("system:power", action),
 

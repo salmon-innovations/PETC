@@ -127,6 +127,7 @@ def _draw_full_copy(
     vehicle = payload.get("vehicle") or {}
     owner = payload.get("owner") or {}
     technician = payload.get("technician") or {}
+    operator_name = payload.get("operatorName") or technician.get("technicianName") or ""
     verdict = payload.get("verdict") or {}
     readings = payload.get("readings") or {}
     photos = payload.get("photos") or []
@@ -237,13 +238,15 @@ def _draw_full_copy(
     _draw_photo_box(c, left_x, photo_y, photo_w, photo_h, plate_photo, issued_at)
     _draw_photo_box(c, left_x + photo_w + gap, photo_y, photo_w, photo_h, close_photo, issued_at)
 
-    # Technician name under first photo, TESDA credential under second.
+    # The left image identifies the signed-in DIGIFLASH operator. The right
+    # image identifies the approved technician selected in Step 4 and prints
+    # that technician's TESDA credential below it.
     c.setFont("Helvetica-Bold", 8)
-    c.drawString(left_x, photo_y - 3.5 * mm, (technician.get("technicianName") or "").upper())
+    c.drawString(left_x, photo_y - 3.5 * mm, str(operator_name).upper())
     c.drawString(left_x + photo_w + gap, photo_y - 3.5 * mm, (technician.get("technicianName") or "").upper())
     c.setFont("Helvetica", 7)
     c.setFillColor(MUTED)
-    c.drawString(left_x + photo_w + gap, photo_y - 7 * mm, _safe(technician.get("tesdaCertNo")))
+    c.drawString(left_x + photo_w + gap, photo_y - 7 * mm, f"TESDA No.: {_safe(technician.get('tesdaCertNo'))}")
     c.setFillColor(black)
 
     # Reading numbers + PASSED on the right

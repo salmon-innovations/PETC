@@ -17,6 +17,19 @@ def test_cartesykj_motorcycle_frame_is_not_evaluated_as_four_wheel_gas() -> None
     assert _evaluated_pass_fail(FuelType.GAS, readings, None, "CAR", 2008) is False
 
 
+def test_2016_motorcycle_with_hc_660_passes_the_gas_motor_threshold() -> None:
+    readings = {"co_pct": 1.0, "hc_ppm": 660}
+
+    assert _evaluated_pass_fail(FuelType.GAS, readings, None, None, None) is False
+    assert _evaluated_pass_fail(FuelType.GAS, readings, None, "MOTORCYCLE", 2016) is True
+
+
+def test_four_wheel_gas_limits_follow_posted_model_year_bands() -> None:
+    assert _gas_limits("CAR", 2007) == (3.5, 600.0)
+    assert _gas_limits("CAR", 2008) == (0.5, 250.0)
+    assert _gas_limits("CAR", 2017) == (0.25, 100.0)
+
+
 def test_diesel_k_limits_follow_posted_model_year_bands() -> None:
     assert _diesel_k_limit(2007) == 2.5
     assert _diesel_k_limit(2008) == 2.0

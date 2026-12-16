@@ -386,6 +386,16 @@ class CloudClient:
             body = r.json()
         return _lane_quota_from_body(body)
 
+    def consume_retest_lock_release(self, plate_number: str) -> bool:
+        """Consume one cloud-authorized, lane-bound failed-test lock release."""
+        with self._make_sync_client(timeout=self._timeout) as client:
+            response = client.post(
+                f"{self._base}/api/lanes/me/retest-lock-releases/{plate_number}/consume",
+                headers=self._headers,
+            )
+            response.raise_for_status()
+            return bool(response.json().get("released"))
+
     def get_ltms_technicians(self) -> list[LtmsTechnician]:
         body = self._get("/api/ltms/technicians/me")
         return [LtmsTechnician(item["id"], item["fullName"], item["tesdaCertNo"], item["tesdaExpDate"]) for item in body]

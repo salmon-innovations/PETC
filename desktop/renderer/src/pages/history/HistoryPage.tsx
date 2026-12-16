@@ -325,11 +325,13 @@ function CecViewerModal({
 
   useEffect(() => {
     let active = true;
+    void window.petcBridge.setNativeDialogMode(true);
     sidecarClient.cecPdfUrl(submissionId).then((url) => {
       if (active) setPdfUrl(url);
     });
     return () => {
       active = false;
+      void window.petcBridge.setNativeDialogMode(false);
     };
   }, [submissionId]);
 
@@ -386,7 +388,7 @@ function CecViewerModal({
             <iframe
               src={pdfUrl}
               title={`CEC for ${plateNumber}`}
-              className="pointer-events-none h-full w-full border-0"
+              className="h-full w-full border-0"
             />
           ) : (
             <div className="flex h-full items-center justify-center text-sm font-semibold text-slate-500">

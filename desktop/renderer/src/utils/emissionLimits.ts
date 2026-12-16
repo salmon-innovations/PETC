@@ -14,8 +14,6 @@ export interface EngineFlags {
 
 type GasLimits = { co_pct: number; hc_ppm: number };
 
-const FOUR_WHEEL_GAS_LIMITS: GasLimits = { co_pct: 3.5, hc_ppm: 600 };
-
 export interface GasVehicleContext {
   vehicleType?: string | null;
   dotrVehicleGroup?: string | null;
@@ -29,12 +27,16 @@ export interface GasVehicleContext {
 export function gasLimitsForVehicle(context: GasVehicleContext = {}): GasLimits {
   const isMotorcycle = context.vehicleType?.toUpperCase() === "MOTORCYCLE"
     || context.dotrVehicleGroup?.toUpperCase() === "MOTORCYCLE";
-  if (!isMotorcycle) return FOUR_WHEEL_GAS_LIMITS;
-
   const year = context.yearModel ?? 0;
-  if (year >= 2017) return { co_pct: 2.5, hc_ppm: 1000 };
-  if (year >= 2008) return { co_pct: 3.5, hc_ppm: 4500 };
-  return { co_pct: 4.5, hc_ppm: 6000 };
+  if (isMotorcycle) {
+    if (year >= 2017) return { co_pct: 2.5, hc_ppm: 1000 };
+    if (year >= 2008) return { co_pct: 3.5, hc_ppm: 4500 };
+    return { co_pct: 4.5, hc_ppm: 6000 };
+  }
+
+  if (year >= 2017) return { co_pct: 0.25, hc_ppm: 100 };
+  if (year >= 2008) return { co_pct: 0.5, hc_ppm: 250 };
+  return { co_pct: 3.5, hc_ppm: 600 };
 }
 
 const DIESEL_OPACITY_LIMIT = 65;

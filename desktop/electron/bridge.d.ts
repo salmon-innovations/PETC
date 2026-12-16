@@ -6,6 +6,7 @@ interface PetcBridge {
   openPath(filePath: string): Promise<string>;
   importCommissioning(): Promise<{ imported: boolean; message: string }>;
   importHardwareUnlockKey(): Promise<{ imported: boolean; message?: string; unlockKey?: string; expiresAt?: string; laneId?: string; laneNumber?: number }>;
+  setNativeDialogMode(active: boolean): Promise<void>;
   requestPower(action: "restart" | "shutdown"): Promise<{ scheduled: boolean }>;
   onUpdateAvailable(cb: () => void): () => void;
   onUpdateReady(cb: () => void): () => void;

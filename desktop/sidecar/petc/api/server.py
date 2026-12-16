@@ -52,13 +52,18 @@ def _gas_limits(vehicle_type: str | None, year_model: int | None) -> tuple[float
     band, resolving the overlap between its "2008 - 2017" and
     "2017 - onwards" labels.
     """
-    if (vehicle_type or "").upper() != "MOTORCYCLE":
-        return 3.5, 600.0
-    if (year_model or 0) >= 2017:
-        return 2.5, 1000.0
-    if (year_model or 0) >= 2008:
-        return 3.5, 4500.0
-    return 4.5, 6000.0
+    year = year_model or 0
+    if (vehicle_type or "").upper() == "MOTORCYCLE":
+        if year >= 2017:
+            return 2.5, 1000.0
+        if year >= 2008:
+            return 3.5, 4500.0
+        return 4.5, 6000.0
+    if year >= 2017:
+        return 0.25, 100.0
+    if year >= 2008:
+        return 0.5, 250.0
+    return 3.5, 600.0
 
 
 def _diesel_k_limit(year_model: int | None) -> float:
@@ -1088,10 +1093,22 @@ def start_test(
             .first()
         )
         if recent_failed is not None:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                "Vehicle failed within the last hour; DO 2023-008 retest lock is active",
-            )
+            from ..cloud_client import CloudUnavailableError, get_client
+            try:
+                released = get_client().consume_retest_lock_release(plate_number)
+            except CloudUnavailableError:
+                released = False
+            except Exception:
+                released = False
+            if not released:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    "Vehicle failed within the last hour; DO 2023-008 retest lock is active",
+                )
+            _audit(session, "RETEST_LOCK_RELEASE_CONSUMED", "emission_test", recent_failed.id, {
+                "plateNumber": plate_number,
+                "releasedFailedTestId": recent_failed.id,
+            }, req.operator_id)
         try:
             if is_mock_analyzer and fuel is FuelType.DIESEL and req.diesel_sequence:
                 token = analyzer.start_diesel_sequence()
@@ -1862,21 +1879,21 @@ def submit_upload_v1(
         )
         payload["readings"] = readings
         captured_verdict = test.pass_fail
-        # Older saved tests predate the vehicle snapshot.  When the upload
-        # wizard supplies the LTMS vehicle data, backfill it and re-evaluate
-        # the unchanged analyzer frame with the correct GAS MOTOR band.
-        if test.vehicle_type is None and vehicle.get("vehicleType"):
+        # Manual tests can start before the vehicle class and model year are
+        # encoded in Step 1.  Re-evaluate every GAS submission against the
+        # vehicle supplied by that step, rather than retaining a verdict made
+        # with an unknown vehicle defaulted to the four-wheel limit.
+        if test.fuel_type.upper() == FuelType.GAS.value and vehicle.get("vehicleType"):
             test.vehicle_type = str(vehicle["vehicleType"]).upper()
             raw_year_model = vehicle.get("yearModel")
             try:
                 test.year_model = int(raw_year_model) if raw_year_model is not None else None
             except (TypeError, ValueError):
                 test.year_model = None
-            if test.fuel_type.upper() == FuelType.GAS.value:
-                captured_verdict = _evaluated_pass_fail(
-                    test.fuel_type, saved_readings, None, test.vehicle_type, test.year_model,
-                )
-                test.pass_fail = captured_verdict
+            captured_verdict = _evaluated_pass_fail(
+                test.fuel_type, saved_readings, None, test.vehicle_type, test.year_model,
+            )
+            test.pass_fail = captured_verdict
         if captured_verdict is None:
             captured_verdict = _evaluated_pass_fail(
                 test.fuel_type, saved_readings, None, test.vehicle_type, test.year_model,

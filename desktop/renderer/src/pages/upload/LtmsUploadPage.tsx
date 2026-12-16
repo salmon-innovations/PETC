@@ -315,16 +315,12 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
   }, [lookupEnabled, test.plateNumber]);
 
   const verdict = useMemo(() => {
-    const calculated = evaluateEmission(vehicle.fuelType, detail?.readings ?? {}, engineFlags, vehicle);
-    // The test record is the authoritative captured result.  Older records
-    // without a saved verdict retain the existing display-only calculation.
-    if (typeof detail?.passFail !== "boolean") return calculated;
-    return {
-      ...calculated,
-      pass: detail.passFail,
-      label: detail.passFail ? "PASS" as const : "FAIL" as const,
-    };
-  }, [detail?.passFail, detail?.readings, engineFlags, vehicle]);
+    // Step 1 is where the operator supplies the authoritative vehicle class
+    // and year for a manual upload.  A test may have started before those
+    // details were available, so never show its old default-category verdict
+    // here. The sidecar performs the same calculation before submission.
+    return evaluateEmission(vehicle.fuelType, detail?.readings ?? {}, engineFlags, vehicle);
+  }, [detail?.readings, engineFlags, vehicle]);
 
   const payload = useMemo(() => ({
     centerName: "PETC Center",
@@ -336,10 +332,13 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
     engineFlags,
     readings: detail?.readings ?? {},
     verdict,
+    // The operator is the signed-in DIGIFLASH account that ran the test.
+    // It is distinct from the cloud-approved technician selected in Step 4.
+    operatorName: user?.fullName ?? "Operator",
     technician,
     orNo: technician.orNo,
     photos: detail?.photos ?? [],
-  }), [detail, engineFlags, owner, technician, test, vehicle, verdict]);
+  }), [detail, engineFlags, owner, technician, test, user?.fullName, vehicle, verdict]);
 
   const submitMutation = useMutation<LtmsSubmitResponse>({
     mutationFn: () => sidecarClient.submitUpload(payload),
@@ -986,10 +985,14 @@ export function CecPreviewAndPrint({ submissionId, certificateNo, onDone }: {
 
   useEffect(() => {
     let cancelled = false;
+    void window.petcBridge.setNativeDialogMode(true);
     sidecarClient.cecPdfUrl(submissionId).then((url) => {
       if (!cancelled) setPdfUrl(url);
     });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      void window.petcBridge.setNativeDialogMode(false);
+    };
   }, [submissionId]);
 
   return (
@@ -1024,7 +1027,7 @@ export function CecPreviewAndPrint({ submissionId, certificateNo, onDone }: {
           <iframe
             src={pdfUrl}
             title="CEC preview"
-            className="pointer-events-none w-full h-full border-0"
+            className="w-full h-full border-0"
           />
         ) : (
           <div className="flex h-full items-center justify-center text-sm font-semibold text-slate-500">Loading Certificate PDF…</div>

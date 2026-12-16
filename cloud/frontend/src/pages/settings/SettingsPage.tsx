@@ -13,6 +13,7 @@ import {
   WarningCircle,
   FloppyDisk,
   ArrowRight,
+  LockKey,
 } from "@phosphor-icons/react";
 import { api } from "../../api/webClient";
 import CentersPage from "../admin/CentersPage";
@@ -33,6 +34,7 @@ const SECTIONS = [
   { id: "retries", label: "Retry Policy", Icon: ArrowsClockwise },
   { id: "centers", label: "Centers", Icon: Buildings },
   { id: "users", label: "Users & Roles", Icon: UsersThree },
+  { id: "retest-locks", label: "Retest Lock Releases", Icon: LockKey },
   { id: "it", label: "IT Configuration", Icon: Cpu },
 ] as const;
 
@@ -209,6 +211,74 @@ function BillingAndRetries({ section }: { section: "billing" | "retries" }) {
   );
 }
 
+interface CenterOption { id: string; name: string; }
+interface LaneOption { id: string; laneNumber: number; active: boolean; }
+
+function RetestLockReleases() {
+  const [tenantId, setTenantId] = useState("");
+  const [laneId, setLaneId] = useState("");
+  const [plateNumber, setPlateNumber] = useState("");
+  const [reason, setReason] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+  const { data: centers = [] } = useQuery<CenterOption[]>({
+    queryKey: ["centers-for-retest-release"],
+    queryFn: () => api.get<CenterOption[]>("/tenants").then((r) => r.data),
+  });
+  const { data: lanes = [] } = useQuery<LaneOption[]>({
+    queryKey: ["lanes-for-retest-release", tenantId],
+    queryFn: () => api.get<LaneOption[]>(`/tenants/${tenantId}/lanes`).then((r) => r.data),
+    enabled: Boolean(tenantId),
+  });
+  const issue = useMutation({
+    mutationFn: () => api.post<{ plateNumber: string; expiresAt: string }>("/settings/retest-lock-releases", {
+      tenantId, laneId, plateNumber, reason,
+    }).then((r) => r.data),
+    onSuccess: (release) => {
+      setMessage(`Release issued for ${release.plateNumber}. It is valid for 15 minutes and is consumed once by the selected lane.`);
+      setPlateNumber("");
+      setReason("");
+    },
+    onError: (error: any) => setMessage(error?.response?.data?.detail ?? "Unable to issue the release."),
+  });
+  const selectCenter = (id: string) => { setTenantId(id); setLaneId(""); setMessage(null); };
+  const canIssue = Boolean(tenantId && laneId && plateNumber.trim().length >= 3 && reason.trim().length >= 8);
+
+  return (
+    <section className="bg-white rounded-2xl border border-slate-200/90 shadow-card p-5 sm:p-6 space-y-5">
+      <div>
+        <h2 className="text-lg font-black text-slate-900 tracking-tight">Release a failed-test retest lock</h2>
+        <p className="mt-1 text-sm text-slate-600 leading-relaxed">
+          Use only after reviewing the saved analyzer readings against the correct vehicle type and year-model threshold. This creates a lane-specific, one-time release; it expires in 15 minutes.
+        </p>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="text-sm font-bold text-slate-700">Center
+          <select value={tenantId} onChange={(e) => selectCenter(e.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold">
+            <option value="">Select center</option>
+            {centers.map((center) => <option key={center.id} value={center.id}>{center.name}</option>)}
+          </select>
+        </label>
+        <label className="text-sm font-bold text-slate-700">Lane
+          <select value={laneId} disabled={!tenantId} onChange={(e) => setLaneId(e.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold disabled:bg-slate-100">
+            <option value="">Select lane</option>
+            {lanes.filter((lane) => lane.active).map((lane) => <option key={lane.id} value={lane.id}>Lane {lane.laneNumber}</option>)}
+          </select>
+        </label>
+        <label className="text-sm font-bold text-slate-700">Plate number
+          <input value={plateNumber} onChange={(e) => setPlateNumber(e.target.value.toUpperCase())} placeholder="e.g. W2410Z" className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-bold uppercase" />
+        </label>
+        <label className="text-sm font-bold text-slate-700">Correction reason
+          <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Incorrect four-wheel threshold used" className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm" />
+        </label>
+      </div>
+      <button type="button" disabled={!canIssue || issue.isPending} onClick={() => issue.mutate()} className="inline-flex items-center gap-2 rounded-xl bg-amber-600 hover:bg-amber-500 px-5 py-2.5 text-sm font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-50">
+        <LockKey size={17} weight="bold" /> Issue one-time lock release
+      </button>
+      {message && <p className={clsx("text-sm font-semibold", issue.isError ? "text-red-600" : "text-emerald-700")}>{message}</p>}
+    </section>
+  );
+}
+
 export default function SettingsPage() {
   const [section, setSection] = useState<SectionId>("billing");
 
@@ -253,6 +323,7 @@ export default function SettingsPage() {
           {(section === "billing" || section === "retries") && <BillingAndRetries section={section} />}
           {section === "centers" && <div className="-m-4 sm:-m-6 lg:-m-8"><CentersPage /></div>}
           {section === "users" && <CenterUsersPage />}
+          {section === "retest-locks" && <RetestLockReleases />}
           {section === "it" && (
             <section className="bg-white rounded-2xl border border-slate-200/90 shadow-card p-6 space-y-3">
               <div className="flex items-center gap-2.5">

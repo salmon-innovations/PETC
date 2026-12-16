@@ -12,13 +12,23 @@ describe("gasLimitsForVehicle", () => {
     expect(gasLimitsForVehicle({ vehicleType: "MOTORCYCLE", yearModel })).toEqual({ co_pct, hc_ppm });
   });
 
-  it("keeps the four-wheel GAS limit unchanged", () => {
-    expect(gasLimitsForVehicle({ vehicleType: "CAR", yearModel: 2021 })).toEqual({ co_pct: 3.5, hc_ppm: 600 });
+  it.each([
+    [2007, 3.5, 600],
+    [2008, 0.5, 250],
+    [2017, 0.25, 100],
+  ])("uses the posted four-wheel limits for %i", (yearModel, co_pct, hc_ppm) => {
+    expect(gasLimitsForVehicle({ vehicleType: "CAR", yearModel })).toEqual({ co_pct, hc_ppm });
   });
 
   it("does not fail a 2008 motorcycle at the four-wheel HC limit", () => {
     expect(evaluateEmission("GAS", { co_pct: 1, hc_ppm: 737 }, flags, {
       vehicleType: "MOTORCYCLE", yearModel: 2008,
     }).pass).toBe(true);
+  });
+
+  it("passes a 2016 motorcycle at HC 660 under the GAS MOTOR threshold", () => {
+    expect(evaluateEmission("GAS", { co_pct: 1, hc_ppm: 660 }, flags, {
+      vehicleType: "MOTORCYCLE", yearModel: 2016,
+    })).toMatchObject({ pass: true, label: "PASS" });
   });
 });
