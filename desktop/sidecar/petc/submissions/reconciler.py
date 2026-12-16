@@ -502,11 +502,18 @@ class SubmissionReconciler:
                 }
             reconciliation = payload.get("reconciliation")
             replay = isinstance(reconciliation, dict) and reconciliation.get("authorized") is True
-            created = cloud.create_submission(
-                "" if lane_id else (center_id or ""), test_id, payload,
-                reconciliation_replay=replay,
-                reconciliation_note=str(reconciliation.get("reason", "")) if replay else None,
-            )
+            if replay:
+                created = cloud.create_submission(
+                    "" if lane_id else (center_id or ""), test_id, payload,
+                    reconciliation_replay=True,
+                    reconciliation_note=str(reconciliation.get("reason", "")),
+                )
+            else:
+                # Keep the ordinary submission call compatible with the
+                # existing cloud contract and focused fake clients. The new
+                # replay fields are only meaningful for an IT-authorized
+                # RECONCILING submission.
+                created = cloud.create_submission("" if lane_id else (center_id or ""), test_id, payload)
             with SessionLocal() as session:
                 sub = session.get(LtmsSubmission, submission_id)
                 if sub:
