@@ -3,6 +3,8 @@ package com.petc.ltms;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.petc.ltms.config.LtmsCenterConfigRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -12,6 +14,7 @@ import java.time.ZoneId;
 /** Performs one safety-gated, center-scoped LTMS upload command. */
 @Component
 public class LtmsSubmissionGateway {
+    private static final Logger log = LoggerFactory.getLogger(LtmsSubmissionGateway.class);
     private static final ZoneId PHILIPPINE_TIME = ZoneId.of("Asia/Manila");
 
     private final LtmsCenterConfigRepository configs;
@@ -62,14 +65,27 @@ public class LtmsSubmissionGateway {
         // correction state instead of incorrectly marking them RECONCILING.
         LtmsCecNumberAllocator.Allocation allocation;
         LtmsDtos.CecUploadRequest request;
+        String failureStage = "ACCREDITATION";
+        String testId = null;
         try {
             JsonNode canonical = accreditationResolver.apply(tenantId, parse(canonicalPayloadJson));
+            testId = text(canonical, "testId");
+            failureStage = "CEC_ALLOCATION";
             allocation = cecNumbers.allocateForSubmission(
                     submissionId, tenantId, config.petcCode(), text(canonical, "orNo"));
+            failureStage = "PAYLOAD_MAPPING";
             request = payloadMapper.map(canonical, allocation.cecNumber());
+        } catch (LtmsCecNumberAllocator.DuplicateCecNumberException duplicateCec) {
+            log.warn("ltms_preparation_failed submissionId={} testId={} stage=CEC_ALLOCATION sqlState=23505 constraint=submissions_tenant_cec_number_unique cecNumber={}",
+                    submissionId, testId, duplicateCec.cecNumber());
+            throw duplicateCec;
         } catch (IllegalArgumentException validation) {
+            log.warn("ltms_preparation_failed submissionId={} testId={} stage={} sqlState=null constraint=null reason={}",
+                    submissionId, testId, failureStage, validation.getMessage());
             throw validation;
         } catch (RuntimeException preparationFailure) {
+            log.error("ltms_preparation_failed submissionId={} testId={} stage={} sqlState={} constraint={}",
+                    submissionId, testId, failureStage, sqlState(preparationFailure), constraintName(preparationFailure), preparationFailure);
             throw new IllegalArgumentException(
                     "LTMS upload preparation failed before a CEC was assigned. "
                             + "Check center accreditation and technician settings.",
@@ -153,6 +169,23 @@ public class LtmsSubmissionGateway {
 
     private static String defaultIfBlank(String value, String fallback) {
         return value == null || value.isBlank() ? fallback : value;
+    }
+
+    private static String sqlState(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof java.sql.SQLException sql && sql.getSQLState() != null) return sql.getSQLState();
+        }
+        return null;
+    }
+
+    private static String constraintName(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            String message = cause.getMessage();
+            if (message != null && message.contains("submissions_tenant_cec_number_unique")) {
+                return "submissions_tenant_cec_number_unique";
+            }
+        }
+        return null;
     }
 
     public record Result(

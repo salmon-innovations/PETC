@@ -135,6 +135,20 @@ class LtmsSubmissionGatewayTest {
         verify(client, never()).upload(any(), any());
     }
 
+    @Test
+    void duplicateOrDerivedCecExplainsHowToRecoverWithoutUploading() {
+        when(cecNumbers.allocateForSubmission("submission-1", "tenant-1", "3012", "198567"))
+                .thenThrow(new LtmsCecNumberAllocator.DuplicateCecNumberException("2026030120198567"));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                gateway.upload("submission-1", "tenant-1", "center-1", canonicalPayload()))
+                .isInstanceOf(LtmsCecNumberAllocator.DuplicateCecNumberException.class)
+                .hasMessageContaining("already has a CEC")
+                .hasMessageContaining("do not re-upload");
+
+        verify(client, never()).upload(any(), any());
+    }
+
     private LtmsCredentialsResolver resolver() {
         return new LtmsCredentialsResolver() {
             @Override

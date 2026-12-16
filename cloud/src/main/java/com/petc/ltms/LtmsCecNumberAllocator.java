@@ -1,6 +1,7 @@
 package com.petc.ltms;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,13 +58,42 @@ public class LtmsCecNumberAllocator {
         }
 
         Allocation allocation = format(petcCode, manualOrNumber);
-        int updated = jdbc.update("""
-                UPDATE submissions
-                   SET cec_number = ?
-                 WHERE id = ?::uuid AND tenant_id = ?::uuid AND cec_number IS NULL
-                """, allocation.cecNumber(), submissionId, tenantId);
+        List<String> heldBy = jdbc.query("""
+                SELECT id::text
+                  FROM submissions
+                 WHERE tenant_id = ?::uuid AND cec_number = ? AND id <> ?::uuid
+                 FOR UPDATE
+                """, (rs, row) -> rs.getString(1), tenantId, allocation.cecNumber(), submissionId);
+        if (!heldBy.isEmpty()) throw new DuplicateCecNumberException(allocation.cecNumber());
+
+        int updated;
+        try {
+            updated = jdbc.update("""
+                    UPDATE submissions
+                       SET cec_number = ?
+                     WHERE id = ?::uuid AND tenant_id = ?::uuid AND cec_number IS NULL
+                    """, allocation.cecNumber(), submissionId, tenantId);
+        } catch (DataIntegrityViolationException duplicate) {
+            // The lookup above gives operators a clear answer in normal cases.
+            // Keep the database's unique index as the race-safe final guard.
+            if (isCecUniquenessViolation(duplicate)) {
+                throw new DuplicateCecNumberException(allocation.cecNumber(), duplicate);
+            }
+            throw duplicate;
+        }
         if (updated != 1) throw new IllegalStateException("Unable to persist the allocated LTMS CEC number");
         return allocation;
+    }
+
+    private static boolean isCecUniquenessViolation(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof java.sql.SQLException sql
+                    && "23505".equals(sql.getSQLState())
+                    && String.valueOf(sql.getMessage()).contains("submissions_tenant_cec_number_unique")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static Allocation format(int year, String petcCode, String manualOrNumber) {
@@ -90,4 +120,22 @@ public class LtmsCecNumberAllocator {
     }
 
     public record Allocation(String cecNumber, String orNumber) { }
+
+    /** A center cannot reuse an OR-derived CEC while any prior submission holds it. */
+    public static final class DuplicateCecNumberException extends IllegalArgumentException {
+        private final String cecNumber;
+
+        DuplicateCecNumberException(String cecNumber) {
+            this(cecNumber, null);
+        }
+
+        DuplicateCecNumberException(String cecNumber, Throwable cause) {
+            super("This OR number already has a CEC for this center. Find and reconcile the existing submission; do not re-upload.", cause);
+            this.cecNumber = cecNumber;
+        }
+
+        public String cecNumber() {
+            return cecNumber;
+        }
+    }
 }
