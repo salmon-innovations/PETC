@@ -46,7 +46,7 @@ public final class IrdsRecordMapper {
         row.put("make", required(v, "make")); row.put("mv_type", optional(v, "vehicleType"));
         JsonNode year = v.path("yearModel");
         if (!year.isIntegralNumber() || !year.canConvertToInt() || year.intValue() < 1) throw new IllegalArgumentException("Missing vehicle.yearModel");
-        row.put("year_model", year.asText()); row.put("color", required(v, "color"));
+        row.put("year_model", year.asText()); row.put("color", irdsColor(required(v, "color")));
         row.put("petc_name", metadata.petcName()); row.put("petc_code", metadata.petcCode());
         try { row.put("date_time_tested", local(OffsetDateTime.parse(required(payload, "testDatetime")).toInstant())); }
         catch (java.time.DateTimeException e) { throw new IllegalArgumentException("testDatetime must include a timezone", e); }
@@ -85,6 +85,21 @@ public final class IrdsRecordMapper {
         if (value.isMissingNode() || value.isNull()) return null;
         if (!value.isTextual() || value.textValue().isBlank()) throw new IllegalArgumentException("Invalid IRDS field: " + field);
         return value.textValue();
+    }
+    /**
+     * IRDS accepts at most ten characters for its color column, while an OR/CR
+     * can legitimately identify a two-tone color such as {@code GREEN/WHITE}.
+     * Keep the original color in the submission payload and CEC; IRDS receives
+     * the primary color only when a supported separator identifies a composite
+     * color. Do not silently truncate a single long color value.
+     */
+    private static String irdsColor(String color) {
+        String normalized = color.trim().toUpperCase(java.util.Locale.ROOT);
+        if (normalized.codePointCount(0, normalized.length()) <= 10) return normalized;
+        String[] colors = normalized.split("[\\\\/,;&+]", 2);
+        String primary = colors[0].trim();
+        if (!primary.isBlank() && primary.codePointCount(0, primary.length()) <= 10) return primary;
+        throw new IllegalArgumentException("Invalid IRDS field: color");
     }
     private static BigDecimal decimal(JsonNode node, String field, boolean required) {
         JsonNode n = node.path(field);
