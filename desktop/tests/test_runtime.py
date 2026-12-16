@@ -39,6 +39,24 @@ def test_production_profile_accepts_issued_settings(monkeypatch):
     assert runtime.profile == "production"
 
 
+def test_production_profile_allows_windows_default_cec_printer(monkeypatch):
+    monkeypatch.setenv("PETC_PROFILE", "production")
+    runtime = validate_desktop_startup_config(
+        {
+            "analyzer": "serial_gas",
+            "camera": "opencv",
+            # The CEC print flow delegates to the Windows default printer,
+            # rather than requiring a serial printer adapter.
+            "printer": "mock",
+            "gov_mock": False,
+            "cloud_url": "https://petc-api.example.gov",
+            "center_id": "PETC-001",
+            "cloud_key": "issued-center-key",
+        }
+    )
+    assert runtime.printer == "mock"
+
+
 def test_properties_runtime_profile_disables_mock_fallback(monkeypatch):
     monkeypatch.setenv("PETC_PROFILE", "dev")
     monkeypatch.setenv("PETC_RUNTIME_PROFILE", "production")

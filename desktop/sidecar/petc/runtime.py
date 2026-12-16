@@ -87,8 +87,11 @@ def validate_desktop_startup_config(config: dict, *, check_hardware: bool = True
             errors.append("PETC_ANALYZER must use a real analyzer adapter")
         if runtime.camera == "mock":
             errors.append("PETC_CAMERA must use a real camera adapter")
-        if runtime.printer == "mock":
-            errors.append("PETC_PRINTER must use a real printer adapter")
+        # CECs are rendered as A4 PDFs and handed to the Windows default
+        # printer.  A legacy serial/thermal printer adapter therefore must
+        # not make a commissioned workstation non-compliant or block a test.
+        # Keep the configured value for backwards compatibility with older
+        # receipt integrations, but do not use it as a production gate.
     if not runtime.cloud_url or "localhost" in runtime.cloud_url or "127.0.0.1" in runtime.cloud_url:
         errors.append("PETC_CLOUD_URL must point to the authorized cloud endpoint")
     if runtime.center_id in {"", "dev-center", "mock-center"}:
