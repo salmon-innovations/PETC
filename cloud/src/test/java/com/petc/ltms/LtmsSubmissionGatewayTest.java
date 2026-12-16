@@ -122,6 +122,19 @@ class LtmsSubmissionGatewayTest {
         verify(client, never()).upload(any(), any());
     }
 
+    @Test
+    void localPreparationFailureIsActionableBeforeCecAllocation() {
+        when(accreditations.find("tenant-1")).thenThrow(new IllegalStateException("database unavailable"));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                gateway.upload("submission-1", "tenant-1", "center-1", canonicalPayload()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("before a CEC was assigned");
+
+        verify(cecNumbers, never()).allocateForSubmission(any(), any(), any(), any());
+        verify(client, never()).upload(any(), any());
+    }
+
     private LtmsCredentialsResolver resolver() {
         return new LtmsCredentialsResolver() {
             @Override

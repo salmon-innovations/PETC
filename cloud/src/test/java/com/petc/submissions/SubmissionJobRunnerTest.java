@@ -284,6 +284,28 @@ class SubmissionJobRunnerTest {
         verify(service, never()).markAcceptedAndCharge(
                 any(), any(), any(), any(), any(), any(), any(), any(), anyLong());
     }
+
+    @Test
+    void localLtmsPreparationFailureRequiresActionInsteadOfReconciliation() throws Exception {
+        var gateway = mock(LtmsSubmissionGateway.class);
+        var safety = mock(LtmsSafetyGuard.class);
+        var configs = mock(LtmsCenterConfigRepository.class);
+        when(safety.uploadCallsPermitted()).thenReturn(true);
+        when(configs.findEnabledFor("tenant-1", "center-1"))
+                .thenReturn(Optional.of(mock(LtmsCenterConfigRepository.LtmsCenterConfig.class)));
+        when(gateway.upload(any(), any(), any(), any())).thenThrow(new IllegalArgumentException(
+                "LTMS upload preparation failed before a CEC was assigned. Check center accreditation and technician settings."));
+        runner = new SubmissionJobRunner(service, govClient, mapper, settings, wallet, gateway, safety, configs);
+        when(service.claimPending(anyInt())).thenReturn(List.of(pending("preparation-failed", "test", "ABC1234", 1, false)));
+
+        runner.processPending();
+
+        verify(service).markLtmsRejected(eq("preparation-failed"), eq("ACTION_REQUIRED"), isNull(),
+                contains("before a CEC was assigned"), isNull(), eq("[]"));
+        verify(service, never()).markLtmsRejected(eq("preparation-failed"), eq("RECONCILING"),
+                any(), any(), any(), any());
+    }
+
     @Test
     void readOnlyCommissioningLeavesQueueUnclaimed() {
         var safety = mock(LtmsSafetyGuard.class);

@@ -51,15 +51,30 @@ public class LtmsSubmissionGateway {
         var config = configs.findEnabledFor(tenantId, centerId)
                 .orElseThrow(LtmsCenterNotEnabledException::new);
         if (config.environment() != LtmsCenterConfigRepository.LtmsEnvironment.PRODUCTION) {
-            throw new IllegalStateException("Only a production LTMS center configuration may upload CEC records");
+            throw new IllegalArgumentException(
+                    "LTMS upload blocked: Only a production LTMS center configuration may upload CEC records");
         }
 
         // Never trust a workstation-provided accreditation. Validate and add
         // the center record before a CEC is consumed or LTMS is contacted.
-        JsonNode canonical = accreditationResolver.apply(tenantId, parse(canonicalPayloadJson));
-        var allocation = cecNumbers.allocateForSubmission(
-                submissionId, tenantId, config.petcCode(), text(canonical, "orNo"));
-        LtmsDtos.CecUploadRequest request = payloadMapper.map(canonical, allocation.cecNumber());
+        // Any failure here is definitively local: no CEC upload has started.
+        // Convert unexpected infrastructure failures to an operator-visible
+        // correction state instead of incorrectly marking them RECONCILING.
+        LtmsCecNumberAllocator.Allocation allocation;
+        LtmsDtos.CecUploadRequest request;
+        try {
+            JsonNode canonical = accreditationResolver.apply(tenantId, parse(canonicalPayloadJson));
+            allocation = cecNumbers.allocateForSubmission(
+                    submissionId, tenantId, config.petcCode(), text(canonical, "orNo"));
+            request = payloadMapper.map(canonical, allocation.cecNumber());
+        } catch (IllegalArgumentException validation) {
+            throw validation;
+        } catch (RuntimeException preparationFailure) {
+            throw new IllegalArgumentException(
+                    "LTMS upload preparation failed before a CEC was assigned. "
+                            + "Check center accreditation and technician settings.",
+                    preparationFailure);
+        }
 
         return credentialsResolver.withCredentials(config, credentials -> {
             ParsedLtmsJwt token = tokens.getOrAcquire(credentials);
