@@ -301,9 +301,11 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
     queryFn: () => sidecarClient.getTestDetail(test.id),
   });
   const isReconciling = test.ltmsState === "RECONCILING";
+  const isActionRequired = test.ltmsState === "ACTION_REQUIRED";
+  const isEditableRetry = isReconciling || isActionRequired;
 
   useEffect(() => {
-    if (!isReconciling || !test.submissionId || restoredReconciliationSubmission.current === test.submissionId) return;
+    if (!isEditableRetry || !test.submissionId || restoredReconciliationSubmission.current === test.submissionId) return;
     const saved = detail?.submissionPayload;
     if (!saved) return;
     const savedVehicle = saved.vehicle as Partial<VehicleForm> | undefined;
@@ -315,7 +317,7 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
     if (savedTechnician) setTechnician((current) => ({ ...current, ...savedTechnician }));
     if (savedFlags) setEngineFlags((current) => ({ ...current, ...savedFlags }));
     restoredReconciliationSubmission.current = test.submissionId;
-  }, [detail?.submissionPayload, isReconciling, test.plateNumber, test.submissionId]);
+  }, [detail?.submissionPayload, isEditableRetry, test.plateNumber, test.submissionId]);
   const techniciansQuery = useQuery<LtmsTechnicianOption[]>({
     queryKey: ["ltms-technicians"],
     queryFn: () => sidecarClient.getLtmsTechnicians(),
@@ -364,14 +366,15 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
   }), [detail, engineFlags, owner, technician, test, user?.fullName, vehicle, verdict]);
 
   const submitMutation = useMutation<LtmsSubmitResponse>({
-    mutationFn: () => isReconciling && test.submissionId
+    mutationFn: () => isEditableRetry && test.submissionId
       ? sidecarClient.saveReconciliationDraft(test.submissionId, payload, {
-          reupload: reconciliationReplay.authorized,
+          reupload: isReconciling && reconciliationReplay.authorized,
+          retry_action_required: isActionRequired && reconciliationReplay.authorized,
           reason: reconciliationReplay.reason,
         })
       : sidecarClient.submitUpload(payload),
     onSuccess: (res) => {
-      if (isReconciling) {
+      if (isEditableRetry) {
         triggerAlert.edit(
           reconciliationReplay.authorized ? "LTMS correction re-upload queued" : "LTMS reconciliation draft saved",
           reconciliationReplay.authorized
@@ -528,7 +531,8 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
               isPending={submitMutation.isPending}
               isError={submitMutation.isError}
               error={submitMutation.error}
-              isReconciling={isReconciling}
+              isReconciling={isEditableRetry}
+              isActionRequired={isActionRequired}
               reconciliationReplay={reconciliationReplay}
               onReconciliationReplayChange={setReconciliationReplay}
               onBack={goBack}
@@ -877,13 +881,14 @@ function PhotoThumb({ photoId }: { photoId: string }) {
   );
 }
 
-function ReviewStep({ payload, result, isPending, isError, error, isReconciling, reconciliationReplay, onReconciliationReplayChange, onBack, onDone, onSubmit }: {
+function ReviewStep({ payload, result, isPending, isError, error, isReconciling, isActionRequired, reconciliationReplay, onReconciliationReplayChange, onBack, onDone, onSubmit }: {
   payload: Record<string, unknown>;
   result?: LtmsSubmitResponse;
   isPending: boolean;
   isError: boolean;
   error: unknown;
   isReconciling: boolean;
+  isActionRequired: boolean;
   reconciliationReplay: { authorized: boolean; reason: string };
   onReconciliationReplayChange: (value: { authorized: boolean; reason: string }) => void;
   onBack: () => void;
@@ -988,10 +993,10 @@ function ReviewStep({ payload, result, isPending, isError, error, isReconciling,
 
   return (
     <section className="bg-white rounded-3xl border border-slate-200/90 shadow-sm p-7 space-y-6">
-      <StepHeading title={isReconciling ? "Step 6 - Review Reconciliation Correction" : "Step 6 - Review Summary & Confirm Transmission"} />
+      <StepHeading title={isReconciling ? "Step 6 - Review LTMS Correction" : "Step 6 - Review Summary & Confirm Transmission"} />
       {isReconciling && (
         <div className="rounded-2xl border border-purple-200 bg-purple-50 px-4 py-3 text-sm text-purple-900">
-          This LTMS result is uncertain. You can save a draft, or re-upload the corrected CEC/OR only after LTMS IT has authorized it. The re-upload keeps this same test record and does not run another test.
+          {isActionRequired ? "Correct the registration details, then retry this same rejected test record. Its existing CEC/OR is retained; do not create another test." : "This LTMS result is uncertain. You can save a draft, or re-upload the corrected CEC/OR only after LTMS IT has authorized it. The re-upload keeps this same test record and does not run another test."}
         </div>
       )}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5 text-sm">
@@ -1032,13 +1037,13 @@ function ReviewStep({ payload, result, isPending, isError, error, isReconciling,
               onChange={(event) => onReconciliationReplayChange({ ...reconciliationReplay, authorized: event.target.checked })}
               className="mt-1 h-4 w-4"
             />
-            LTMS IT authorized this corrected CEC/OR to be uploaded again using the same test record.
+            {isActionRequired ? "I corrected the registration details and want to retry this same test record." : "LTMS IT authorized this corrected CEC/OR to be uploaded again using the same test record."}
           </label>
           {reconciliationReplay.authorized && (
             <textarea
               value={reconciliationReplay.reason}
               onChange={(event) => onReconciliationReplayChange({ ...reconciliationReplay, reason: event.target.value })}
-              placeholder="LTMS IT authorization or correction reference"
+              placeholder={isActionRequired ? "Correction made to the registration details" : "LTMS IT authorization or correction reference"}
               className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-sm"
               rows={2}
             />

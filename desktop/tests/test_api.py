@@ -673,6 +673,23 @@ def test_reconciling_submission_can_save_a_local_correction_without_replay(clien
         assert replayed_payload["reconciliation"]["authorized"] is True
         assert replayed_payload["hddserial"] == "PETC-SYSTEM-DISK-RECON"
 
+    with SessionLocal() as session:
+        session.add(LtmsSubmission(
+            id="action-required-submission", test_id=test_id, state="ACTION_REQUIRED",
+            payload_json=json.dumps({"vehicle": {"bodyType": "OLD"}}),
+        ))
+        session.commit()
+    retry = client.put("/api/v1/upload/reconcile/action-required-submission", json={
+        "payload": payload,
+        "retry_action_required": True,
+        "reason": "Confirmed the LTMS registration details",
+    })
+    assert retry.status_code == 200
+    with SessionLocal() as session:
+        retried = session.get(LtmsSubmission, "action-required-submission")
+        assert retried.state == "PENDING"
+        assert "reconciliation" not in json.loads(retried.payload_json)
+
 
 @pytest.mark.parametrize("profile", ["dev", "production"])
 def test_cloud_upload_waits_for_acceptance_and_makes_cec_available(client, monkeypatch, tmp_path, profile):

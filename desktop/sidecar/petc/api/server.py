@@ -494,6 +494,7 @@ class UploadSubmitRequest(BaseModel):
 
 class ReconciliationRequest(UploadSubmitRequest):
     reupload: bool = False
+    retry_action_required: bool = False
     reason: str = ""
 
 @app.get("/ltms/technicians")
@@ -2126,9 +2127,11 @@ def save_reconciliation_draft(submission_id: str, req: ReconciliationRequest) ->
     from ..submissions.reconciler import get_cached_lane_status
     from ..submissions.workstation import physical_system_drive_serial
 
-    if req.reupload and not req.reason.strip():
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "An LTMS IT authorization note is required before re-upload")
-    if req.reupload:
+    if req.reupload and req.retry_action_required:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Choose either reconciliation re-upload or action-required retry")
+    if (req.reupload or req.retry_action_required) and not req.reason.strip():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A correction reason is required before re-upload")
+    if req.reupload or req.retry_action_required:
         from .. import cloud_client as cc
         if not cc.is_available():
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "An authenticated cloud connection is required to re-upload this reconciliation")
@@ -2143,10 +2146,11 @@ def save_reconciliation_draft(submission_id: str, req: ReconciliationRequest) ->
         submission = session.get(LtmsSubmission, submission_id)
         if submission is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "LTMS submission not found")
-        if submission.state != "RECONCILING":
+        allowed_state = "ACTION_REQUIRED" if req.retry_action_required else "RECONCILING"
+        if submission.state != allowed_state:
             raise HTTPException(
                 status.HTTP_409_CONFLICT,
-                "Only a RECONCILING LTMS submission can be edited without a new upload",
+                f"Only an {allowed_state} LTMS submission can be edited for this retry",
             )
         test = session.get(EmissionTest, submission.test_id)
         if test is None:
@@ -2183,20 +2187,23 @@ def save_reconciliation_draft(submission_id: str, req: ReconciliationRequest) ->
                 "requestedAt": datetime.now(timezone.utc).isoformat(),
             }
         submission.payload_json = json.dumps(payload, default=str)
-        _audit(session, "LTMS_RECONCILIATION_REUPLOAD_AUTHORIZED" if req.reupload else "LTMS_RECONCILIATION_DRAFT_SAVED", "ltms_submission", submission.id, {
+        action = ("LTMS_RECONCILIATION_REUPLOAD_AUTHORIZED" if req.reupload
+                  else "LTMS_ACTION_REQUIRED_RETRY_AUTHORIZED" if req.retry_action_required
+                  else "LTMS_RECONCILIATION_DRAFT_SAVED")
+        _audit(session, action, "ltms_submission", submission.id, {
             "testId": test.id,
             "state": submission.state,
             "reason": req.reason.strip() if req.reupload else None,
         }, test.operator_id)
-        if req.reupload:
+        if req.reupload or req.retry_action_required:
             submission.state = "PENDING"
             submission.cloud_submission_id = None
             submission.attempts = 0
             submission.next_retry = datetime.now(timezone.utc).replace(tzinfo=None)
-            submission.last_error = "IT-authorized correction queued for LTMS re-upload"
+            submission.last_error = "Correction queued for LTMS re-upload"
         session.commit()
 
-    if req.reupload:
+    if req.reupload or req.retry_action_required:
         return _dispatch_and_wait_for_cloud(submission_id, cc.get_client())
 
     return _local_submission_response(
@@ -2488,11 +2495,11 @@ def list_tests(
                 q = q.filter(~EmissionTest.ltms_submissions.any())
             elif ltms_state.upper() == "OPEN":
                 # The upload page can work on never-submitted tests plus
-                # uncertain outcomes. RECONCILING rows are deliberately not
-                # resent; they open a local correction draft for IT review.
+                # uncertain outcomes and definitive correctable rejections.
                 q = q.filter(or_(
                     ~EmissionTest.ltms_submissions.any(),
                     EmissionTest.ltms_submissions.any(LtmsSubmission.state == "RECONCILING"),
+                    EmissionTest.ltms_submissions.any(LtmsSubmission.state == "ACTION_REQUIRED"),
                 ))
             else:
                 q = q.join(LtmsSubmission, LtmsSubmission.test_id == EmissionTest.id).filter(
