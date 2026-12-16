@@ -2083,6 +2083,69 @@ def submit_upload_v1(
     }
 
 
+@app.put("/api/v1/upload/reconcile/{submission_id}")
+def save_reconciliation_draft(submission_id: str, req: UploadSubmitRequest) -> dict:
+    """Persist an operator correction for an uncertain LTMS result without replaying it.
+
+    A RECONCILING submission may already have committed at LTMS.  The desktop
+    must therefore keep the corrected source data for IT review and later CEC
+    rendering, but it must never create another cloud/LTMS request from this
+    action.
+    """
+    from ..db.session import SessionLocal
+    from ..db.models import EmissionTest, LtmsSubmission
+
+    payload, _center_id = _canonical_submission_payload(req.payload)
+    with SessionLocal() as session:
+        submission = session.get(LtmsSubmission, submission_id)
+        if submission is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "LTMS submission not found")
+        if submission.state != "RECONCILING":
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "Only a RECONCILING LTMS submission can be edited without a new upload",
+            )
+        test = session.get(EmissionTest, submission.test_id)
+        if test is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Emission test not found")
+        if payload.get("testId") != test.id:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "payload.testId must match the reconciling submission")
+
+        vehicle = payload.get("vehicle") or {}
+        saved_readings = _readings_for_test(test)
+        if not saved_readings:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "No saved analyzer readings exist for this test")
+        payload["readings"] = saved_readings
+        if test.fuel_type.upper() == FuelType.GAS.value and vehicle.get("vehicleType"):
+            test.vehicle_type = str(vehicle["vehicleType"]).upper()
+            try:
+                test.year_model = int(vehicle.get("yearModel")) if vehicle.get("yearModel") is not None else None
+            except (TypeError, ValueError):
+                test.year_model = None
+            test.pass_fail = _evaluated_pass_fail(
+                test.fuel_type, saved_readings, None, test.vehicle_type, test.year_model,
+            )
+        if test.pass_fail is None:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "The saved analyzer readings cannot be evaluated")
+        payload["verdict"] = {
+            "pass": test.pass_fail,
+            "label": "PASS" if test.pass_fail else "FAIL",
+            "reasons": payload.get("verdict", {}).get("reasons", []),
+        }
+        _validate_submission_payload(payload, test, saved_readings, len(test.photos))
+        submission.payload_json = json.dumps(payload, default=str)
+        _audit(session, "LTMS_RECONCILIATION_DRAFT_SAVED", "ltms_submission", submission.id, {
+            "testId": test.id,
+            "state": submission.state,
+        }, test.operator_id)
+        session.commit()
+
+    return _local_submission_response(
+        submission_id,
+        message_override="Correction saved locally for LTMS reconciliation; no LTMS replay was sent.",
+    )
+
+
 def _local_submission_response(
     submission_id: str,
     *,
@@ -2351,6 +2414,7 @@ def list_tests(
 ) -> list:
     from ..db.session import SessionLocal
     from ..db.models import EmissionTest, LtmsSubmission
+    from sqlalchemy import or_
     from sqlalchemy.orm import joinedload
 
     with SessionLocal() as session:
@@ -2363,6 +2427,14 @@ def list_tests(
             if ltms_state.upper() == "PENDING":
                 # Tests that have never been submitted to LTMS
                 q = q.filter(~EmissionTest.ltms_submissions.any())
+            elif ltms_state.upper() == "OPEN":
+                # The upload page can work on never-submitted tests plus
+                # uncertain outcomes. RECONCILING rows are deliberately not
+                # resent; they open a local correction draft for IT review.
+                q = q.filter(or_(
+                    ~EmissionTest.ltms_submissions.any(),
+                    EmissionTest.ltms_submissions.any(LtmsSubmission.state == "RECONCILING"),
+                ))
             else:
                 q = q.join(LtmsSubmission, LtmsSubmission.test_id == EmissionTest.id).filter(
                     LtmsSubmission.state == ltms_state.upper()
@@ -3196,6 +3268,18 @@ def _readings_for_test(test) -> dict:
 
 
 def _test_detail_to_response(test) -> dict:
+    latest_submission = max(
+        test.ltms_submissions,
+        key=lambda submission: submission.submitted_at or datetime.min,
+        default=None,
+    )
+    submission_payload = None
+    if latest_submission and latest_submission.payload_json:
+        try:
+            parsed_payload = json.loads(latest_submission.payload_json)
+            submission_payload = parsed_payload if isinstance(parsed_payload, dict) else None
+        except (TypeError, ValueError):
+            logger.warning("LTMS submission %s has unreadable saved payload", latest_submission.id)
     return {
         "id": test.id,
         "plateNumber": test.plate_number,
@@ -3221,9 +3305,10 @@ def _test_detail_to_response(test) -> dict:
             }
             for p in test.photos
         ],
-        "ltmsState": test.ltms_submissions[0].state if test.ltms_submissions else None,
-        "certificateNo": test.ltms_submissions[0].certificate_no if test.ltms_submissions else None,
-        "submissionId": test.ltms_submissions[0].id if test.ltms_submissions else None,
+        "ltmsState": latest_submission.state if latest_submission else None,
+        "certificateNo": latest_submission.certificate_no if latest_submission else None,
+        "submissionId": latest_submission.id if latest_submission else None,
+        "submissionPayload": submission_payload,
         "centerId": test.center_id,
         "laneId": test.lane_id,
         "laneNumber": test.lane_number,

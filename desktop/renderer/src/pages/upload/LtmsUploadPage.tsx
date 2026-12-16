@@ -41,6 +41,8 @@ type VehicleForm = {
   make: string;
   series: string;
   vehicleType: string;
+  /** LTMS vehicle body description, for example SEDAN, UTILITY, or VAN. */
+  bodyType: string;
   motorcycleConfiguration: "W/O SIDECAR" | "W/ SIDECAR" | "";
   yearModel: number;
   color: string;
@@ -79,6 +81,7 @@ const EMPTY_VEHICLE: VehicleForm = {
   make: "",
   series: "",
   vehicleType: "CAR",
+  bodyType: "",
   motorcycleConfiguration: "",
   yearModel: new Date().getFullYear(),
   color: "",
@@ -116,7 +119,9 @@ export default function LtmsUploadPage() {
     queryKey: ["tests", "pending-ltms"],
     queryFn: async () => {
       const base = await window.petcBridge.getSidecarUrl();
-      const response = await fetch(`${base}/tests?ltms_state=PENDING`);
+      // Include uncertain LTMS outcomes. They may be corrected locally for
+      // IT reconciliation, but are never replayed automatically.
+      const response = await fetch(`${base}/tests?ltms_state=OPEN`);
       if (!response.ok) throw new Error("Unable to load pending tests");
       return response.json();
     },
@@ -287,12 +292,29 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
     orNo: "",
   });
   const [lookup, setLookup] = useState<VehicleLookupResponse | null>(null);
+  const restoredReconciliationSubmission = useRef<string | null>(null);
 
   const qc = useQueryClient();
   const { data: detail } = useQuery({
     queryKey: ["test-detail", test.id],
     queryFn: () => sidecarClient.getTestDetail(test.id),
   });
+  const isReconciling = test.ltmsState === "RECONCILING";
+
+  useEffect(() => {
+    if (!isReconciling || !test.submissionId || restoredReconciliationSubmission.current === test.submissionId) return;
+    const saved = detail?.submissionPayload;
+    if (!saved) return;
+    const savedVehicle = saved.vehicle as Partial<VehicleForm> | undefined;
+    const savedOwner = saved.owner as Partial<OwnerForm> | undefined;
+    const savedTechnician = saved.technician as Partial<TechnicianForm> | undefined;
+    const savedFlags = saved.engineFlags as Partial<EngineFlags> | undefined;
+    if (savedVehicle) setVehicle({ ...EMPTY_VEHICLE, ...savedVehicle, plateNo: savedVehicle.plateNo ?? test.plateNumber });
+    if (savedOwner) setOwner({ ...EMPTY_OWNER, ...savedOwner });
+    if (savedTechnician) setTechnician((current) => ({ ...current, ...savedTechnician }));
+    if (savedFlags) setEngineFlags((current) => ({ ...current, ...savedFlags }));
+    restoredReconciliationSubmission.current = test.submissionId;
+  }, [detail?.submissionPayload, isReconciling, test.plateNumber, test.submissionId]);
   const techniciansQuery = useQuery<LtmsTechnicianOption[]>({
     queryKey: ["ltms-technicians"],
     queryFn: () => sidecarClient.getLtmsTechnicians(),
@@ -341,9 +363,13 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
   }), [detail, engineFlags, owner, technician, test, user?.fullName, vehicle, verdict]);
 
   const submitMutation = useMutation<LtmsSubmitResponse>({
-    mutationFn: () => sidecarClient.submitUpload(payload),
+    mutationFn: () => isReconciling && test.submissionId
+      ? sidecarClient.saveReconciliationDraft(test.submissionId, payload)
+      : sidecarClient.submitUpload(payload),
     onSuccess: (res) => {
-      if (isLtmsSuccessState(res.state)) {
+      if (isReconciling) {
+        triggerAlert.edit("LTMS reconciliation draft saved", "The corrected details were saved locally. Complete the CEC correction in LTMS; DIGIFLASH will not replay this record.");
+      } else if (isLtmsSuccessState(res.state)) {
         triggerAlert.success("LTMS Submission Accepted", `Test record for ${test.plateNumber} was accepted by LTMS.`);
       } else if (isLtmsNonterminalState(res.state)) {
         triggerAlert.edit("LTMS Submission Queued", `Test record for ${test.plateNumber} is awaiting LTMS processing (${res.state}).`);
@@ -493,6 +519,7 @@ function UploadWizard({ test, onDone, onCancel }: { test: EmissionTest; onDone: 
               isPending={submitMutation.isPending}
               isError={submitMutation.isError}
               error={submitMutation.error}
+              isReconciling={isReconciling}
               onBack={goBack}
               onDone={onDone}
               onSubmit={() => submitMutation.mutate()}
@@ -513,7 +540,7 @@ function VehicleStep({ vehicle, lookup, isInitialRegistration, lookupEnabled, on
   onNext: () => void;
 }) {
   const set = <K extends keyof VehicleForm>(key: K, value: VehicleForm[K]) => onChange({ ...vehicle, [key]: value });
-  const isMotorcycle = vehicle.vehicleType === "MOTORCYCLE" || vehicle.dotrVehicleGroup === "MOTORCYCLE";
+  const isMotorcycle = ["MOTORCYCLE", "TRICYCLE"].includes(vehicle.vehicleType) || vehicle.dotrVehicleGroup === "MOTORCYCLE";
   const valid = vehicle.mvNo && vehicle.make && vehicle.series && vehicle.engineNo && vehicle.chassisNo
     && (isInitialRegistration || vehicle.plateNo) && (!isMotorcycle || vehicle.motorcycleConfiguration);
 
@@ -537,7 +564,17 @@ function VehicleStep({ vehicle, lookup, isInitialRegistration, lookupEnabled, on
         <SelectField label="District Office" value={vehicle.districtOffice} options={["1368 - PASAY CITY DISTRICT OFFICE", "1301 - QUEZON CITY DISTRICT OFFICE", "1401 - MAKATI DISTRICT OFFICE"]} onChange={(value) => set("districtOffice", value)} badge={badgeFor("districtOffice", vehicle.districtOffice, lookup?.vehicle?.districtOffice)} />
         <TextField label="Make" value={vehicle.make} onChange={(value) => set("make", value.toUpperCase())} badge={badgeFor("make", vehicle.make, lookup?.vehicle?.make)} />
         <TextField label="Series" value={vehicle.series} onChange={(value) => set("series", value.toUpperCase())} badge={badgeFor("series", vehicle.series, lookup?.vehicle?.series)} />
-        <SelectField label="Vehicle Type" value={vehicle.vehicleType} options={["CAR", "MOTORCYCLE", "TRUCK", "BUS", "JEEPNEY"]} onChange={(value) => set("vehicleType", value)} badge={badgeFor("vehicleType", vehicle.vehicleType, lookup?.vehicle?.vehicleType)} />
+        <SelectField label="Vehicle Type" value={vehicle.vehicleType} options={["CAR", "UV", "SUV", "MOTORCYCLE", "TRICYCLE", "TRUCK", "BUS", "JEEPNEY", "OTHERS"]} onChange={(value) => {
+          const isTwoOrThreeWheel = value === "MOTORCYCLE" || value === "TRICYCLE";
+          onChange({
+            ...vehicle,
+            vehicleType: value,
+            dotrVehicleGroup: isTwoOrThreeWheel ? "MOTORCYCLE" : vehicle.dotrVehicleGroup === "MOTORCYCLE" ? "LIGHT" : vehicle.dotrVehicleGroup,
+            fuelType: isTwoOrThreeWheel ? "GAS" : vehicle.fuelType,
+            motorcycleConfiguration: isTwoOrThreeWheel ? vehicle.motorcycleConfiguration : "",
+          });
+        }} badge={badgeFor("vehicleType", vehicle.vehicleType, lookup?.vehicle?.vehicleType)} />
+        {!isMotorcycle && <TextField label="Body Type" value={vehicle.bodyType} onChange={(value) => set("bodyType", value.toUpperCase())} />}
         {isMotorcycle && <Segment label="Motorcycle Configuration" value={vehicle.motorcycleConfiguration} options={["W/O SIDECAR", "W/ SIDECAR"]} onChange={(value) => set("motorcycleConfiguration", value as VehicleForm["motorcycleConfiguration"])} />}
         <TextField label="Year Model" type="number" value={String(vehicle.yearModel)} onChange={(value) => set("yearModel", Number(value || 0))} badge={badgeFor("yearModel", String(vehicle.yearModel), lookup?.vehicle ? String(lookup.vehicle.yearModel) : undefined)} />
         <TextField label="Color" value={vehicle.color} onChange={(value) => set("color", value.toUpperCase())} badge={badgeFor("color", vehicle.color, lookup?.vehicle?.color)} />
@@ -829,12 +866,13 @@ function PhotoThumb({ photoId }: { photoId: string }) {
   );
 }
 
-function ReviewStep({ payload, result, isPending, isError, error, onBack, onDone, onSubmit }: {
+function ReviewStep({ payload, result, isPending, isError, error, isReconciling, onBack, onDone, onSubmit }: {
   payload: Record<string, unknown>;
   result?: LtmsSubmitResponse;
   isPending: boolean;
   isError: boolean;
   error: unknown;
+  isReconciling: boolean;
   onBack: () => void;
   onDone: () => void;
   onSubmit: () => void;
@@ -859,6 +897,22 @@ function ReviewStep({ payload, result, isPending, isError, error, onBack, onDone
   }
 
   if (result) {
+    if (isReconciling) {
+      return (
+        <section className="rounded-3xl shadow-md p-8 text-center space-y-4 bg-purple-50 border border-purple-200">
+          <div className="w-16 h-16 rounded-2xl bg-purple-100 flex items-center justify-center text-purple-700 mx-auto shadow-inner">
+            <Check size={32} weight="bold" />
+          </div>
+          <p className="text-xl font-black text-purple-900">Reconciliation Draft Saved</p>
+          <p className="text-sm text-purple-800 max-w-md mx-auto leading-relaxed">
+            {result.statusMessage ?? "The corrected details were saved locally. Complete the CEC correction in LTMS; this record was not resent."}
+          </p>
+          <button onClick={onDone} className="rounded-2xl bg-purple-700 px-8 py-3 text-sm font-bold text-white hover:bg-purple-600 min-h-[44px] cursor-pointer shadow-md">
+            Return to Queue
+          </button>
+        </section>
+      );
+    }
     if (isLtmsSuccessState(result.state)) {
       if (result.submissionId) {
         return <CecPreviewAndPrint submissionId={result.submissionId} certificateNo={result.certificateNo} onDone={onDone} />;
@@ -921,12 +975,18 @@ function ReviewStep({ payload, result, isPending, isError, error, onBack, onDone
 
   return (
     <section className="bg-white rounded-3xl border border-slate-200/90 shadow-sm p-7 space-y-6">
-      <StepHeading title="Step 6 - Review Summary & Confirm Transmission" />
+      <StepHeading title={isReconciling ? "Step 6 - Review & Save Reconciliation Draft" : "Step 6 - Review Summary & Confirm Transmission"} />
+      {isReconciling && (
+        <div className="rounded-2xl border border-purple-200 bg-purple-50 px-4 py-3 text-sm text-purple-900">
+          This LTMS result is uncertain. Saving preserves your corrections on this workstation for the IT reconciliation, but does not resend the CEC to LTMS.
+        </div>
+      )}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5 text-sm">
         <SummaryBlock title="Vehicle Specifications" rows={[
           ["Purpose", INSPECTION_PURPOSE_LABELS[purpose]],
           ["Plate No", vehicle.plateNo],
           ["Vehicle", `${vehicle.yearModel} ${vehicle.make} ${vehicle.series}`],
+          ["Body Type", vehicle.bodyType || "—"],
           ["Fuel Type", vehicle.fuelType],
           ["DOTr Group", vehicle.dotrVehicleGroup],
           ["Classification", vehicle.classification],
@@ -964,7 +1024,7 @@ function ReviewStep({ payload, result, isPending, isError, error, onBack, onDone
           className="inline-flex items-center gap-2 rounded-2xl bg-emerald-600 px-8 py-3 text-base font-black text-white hover:bg-emerald-500 disabled:opacity-50 min-h-[48px] shadow-lg cursor-pointer"
         >
           <CloudArrowUp size={20} weight="fill" />
-          <span>{isPending ? "Transmitting…" : "Transmit to LTMS"}</span>
+          <span>{isPending ? "Saving…" : isReconciling ? "Save reconciliation draft" : "Transmit to LTMS"}</span>
         </button>
       </div>
     </section>
@@ -1209,6 +1269,7 @@ function mapVehicle(vehicle: VehicleInfo, fallbackFuelType: FuelType): VehicleFo
     make: vehicle.make ?? "",
     series: vehicle.series ?? vehicle.model ?? "",
     vehicleType: vehicle.vehicleType ?? "CAR",
+    bodyType: vehicle.bodyType ?? "",
     motorcycleConfiguration: "",
     yearModel: vehicle.yearModel ?? vehicle.year ?? new Date().getFullYear(),
     color: vehicle.color ?? "",

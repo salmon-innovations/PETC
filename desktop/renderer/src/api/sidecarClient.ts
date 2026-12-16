@@ -647,6 +647,12 @@ export const sidecarClient = {
     return data;
   },
 
+  async saveReconciliationDraft(submissionId: string, payload: Record<string, unknown>): Promise<LtmsSubmitResponse> {
+    const c = await client();
+    const { data } = await c.put(`/api/v1/upload/reconcile/${submissionId}`, { payload });
+    return data;
+  },
+
   async getLtmsTechnicians(): Promise<LtmsTechnicianOption[]> {
     const c = await client();
     return (await c.get("/ltms/technicians")).data;

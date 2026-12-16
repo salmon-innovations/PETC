@@ -593,6 +593,61 @@ def test_upload_submit_accepts_full_wizard_payload(client, fuel_type, plate_numb
             }
 
 
+def test_reconciling_submission_can_save_a_local_correction_without_replay(client):
+    start = client.post(
+        "/test/start",
+        json={"operator_id": "op1", "plate_number": "RECON123", "fuel_type": "GAS"},
+    )
+    token = start.json()["session_token"]
+    test_id = client.get(f"/test/{token}/result").json()["test_id"]
+    client.post("/camera/capture", json={"test_id": test_id, "photo_type": "FRONT"})
+    detail = client.get(f"/tests/{test_id}").json()
+
+    payload = {
+        "centerName": "PETC Center",
+        "testId": test_id,
+        "testDatetime": detail["testedAt"],
+        "inspection": {"purpose": detail["inspectionPurpose"]},
+        "vehicle": {
+            "plateNo": "RECON123", "mvNo": "MV-RECON", "engineNo": "ENGINE-RECON",
+            "chassisNo": "CHASSIS-RECON", "make": "HONDA", "series": "CITY",
+            "yearModel": 2022, "vehicleType": "CAR", "bodyType": "SEDAN", "fuelType": "GAS",
+        },
+        "owner": {
+            "ownerType": "INDIVIDUAL", "firstName": "ANA", "lastName": "SANTOS",
+            "address": "1 TEST ST, MARILAO, BULACAN, 3019", "province": "BULACAN",
+            "city": "MARILAO", "barangay": "POBLACION", "zipCode": "3019",
+        },
+        "technician": {"technicianId": "technician-1", "technicianName": "Mock PETC Operator"},
+        "readings": {"co_pct": 999},
+        "verdict": {"pass": False, "label": "FAIL", "reasons": ["forged"]},
+    }
+    from petc.db.models import LtmsSubmission
+    from petc.db.session import SessionLocal
+
+    with SessionLocal() as session:
+        session.add(LtmsSubmission(
+            id="reconciling-submission", test_id=test_id, state="RECONCILING",
+            payload_json=json.dumps({"vehicle": {"bodyType": "OLD"}}),
+        ))
+        session.commit()
+
+    open_queue = client.get("/tests?ltms_state=OPEN")
+    assert open_queue.status_code == 200
+    assert any(row["id"] == test_id and row["ltmsState"] == "RECONCILING" for row in open_queue.json())
+
+    response = client.put("/api/v1/upload/reconcile/reconciling-submission", json={"payload": payload})
+
+    assert response.status_code == 200
+    assert response.json()["state"] == "RECONCILING"
+    assert "no LTMS replay" in response.json()["statusMessage"]
+    with SessionLocal() as session:
+        saved = session.get(LtmsSubmission, "reconciling-submission")
+        saved_payload = json.loads(saved.payload_json)
+        assert saved_payload["vehicle"]["bodyType"] == "SEDAN"
+        assert saved_payload["readings"] == detail["readings"]
+
+
 @pytest.mark.parametrize("profile", ["dev", "production"])
 def test_cloud_upload_waits_for_acceptance_and_makes_cec_available(client, monkeypatch, tmp_path, profile):
     """The normal cloud path must preserve the preview-first operator flow."""

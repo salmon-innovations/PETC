@@ -29,6 +29,8 @@ export interface VehicleInfo {
   series: string;
   model: string;
   vehicleType: string;
+  /** Optional registry-provided vehicle body description. */
+  bodyType?: string;
   yearModel: number;
   year: number;
   color: string;
@@ -113,6 +115,8 @@ export interface EmissionTestDetail extends EmissionTest {
   testedAt: string | null;
   readings: Record<string, number | null>;
   photos: TestPhoto[];
+  /** Original payload for an unresolved LTMS submission, used for safe local correction. */
+  submissionPayload?: Record<string, unknown> | null;
 }
 
 export interface SidecarStatus {

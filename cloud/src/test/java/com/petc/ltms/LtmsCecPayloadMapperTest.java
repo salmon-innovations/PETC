@@ -20,7 +20,7 @@ class LtmsCecPayloadMapperTest {
                   "vehicle": {
                     "plateNo": "ABC1234", "mvNo": "020400002073574",
                     "engineNo": "ENGINE-1", "chassisNo": "CHASSIS-1",
-                    "fuelType": "GAS", "vehicleType": "CAR", "classification": "PUBLIC"
+                    "fuelType": "GAS", "vehicleType": "CAR", "bodyType": "SEDAN", "classification": "PUBLIC"
                   },
                   "owner": {
                     "ownerType": "INDIVIDUAL", "firstName": "Ana", "middleName": "M", "lastName": "Santos",
@@ -34,6 +34,7 @@ class LtmsCecPayloadMapperTest {
         assertThat(payload.at("/vehicle/fuel_type").asText()).isEqualTo("GAS");
         assertThat(payload.at("/vehicle/dotr_vehicle_group").asText()).isEqualTo("LIGHT");
         assertThat(payload.at("/vehicle/classification").asText()).isEqualTo("FOR_HIRE");
+        assertThat(payload.at("/vehicle/body_type").asText()).isEqualTo("SEDAN");
         assertThat(payload.at("/inspection/inspection_date").asText()).isEqualTo("2026-08-11T08:30:45");
         assertThat(payload.at("/inspection/co").decimalValue()).isEqualByComparingTo("0.32");
         assertThat(payload.at("/inspection/hc").intValue()).isEqualTo(123);
@@ -86,7 +87,7 @@ class LtmsCecPayloadMapperTest {
                   "inspection": { "purpose": "FOR_RENEWAL" },
                   "vehicle": {
                     "mvNo": "MV-1", "engineNo": "ENGINE-1", "chassisNo": "CHASSIS-1",
-                    "fuelType": "MOTORCYCLE", "vehicleType": "MOTORCYCLE"
+                    "fuelType": "MOTORCYCLE", "vehicleType": "MOTORCYCLE", "bodyType": "NOT-APPLICABLE"
                   },
                   "owner": { "ownerType": "ORGANIZATION", "organization": "Acme Corp", "address": "Makati" },
                   "technician": { "technicianName": "Tech" }, "readings": {}
@@ -95,6 +96,7 @@ class LtmsCecPayloadMapperTest {
         assertThat(motorcycle.at("/vehicle/fuel_type").asText()).isEqualTo("GAS");
         assertThat(motorcycle.at("/vehicle/dotr_vehicle_group").asText()).isEqualTo("MOTORCYCLE");
         assertThat(motorcycle.at("/vehicle/classification").asText()).isEqualTo("PRIVATE");
+        assertThat(motorcycle.at("/vehicle/body_type").isMissingNode()).isTrue();
 
         JsonNode diesel = payloadMapper.map(canonical("""
                 {

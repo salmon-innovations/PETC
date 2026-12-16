@@ -111,6 +111,11 @@ public final class LtmsCecPayloadMapper {
         target.put("fuel_type", fuelType);
         target.put("dotr_vehicle_group", group);
         target.put("classification", classification);
+        // Body type applies only to four-wheel vehicles. Omitting it for the
+        // motorcycle group avoids sending a non-applicable LTMS vehicle field.
+        if (!"MOTORCYCLE".equals(group)) {
+            putText(target, "body_type", text(source, "bodyType"));
+        }
         if ("DIESEL".equals(fuelType)) {
             target.put("diesel_type", dieselType(source, canonical.path("engineFlags")));
         }
