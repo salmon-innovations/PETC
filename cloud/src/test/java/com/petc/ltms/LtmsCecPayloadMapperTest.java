@@ -42,6 +42,36 @@ class LtmsCecPayloadMapperTest {
         assertThat(payload.at("/inspection/nox").isNull()).isTrue();
         assertThat(payload.at("/inspection/temperature").isNull()).isTrue();
         assertThat(payload.at("/inspection/lambda").isNull()).isTrue();
+        assertThat(payload.at("/inspection/o2").decimalValue()).isEqualByComparingTo("0.5");
+    }
+
+    @Test
+    void omitsZeroOrUnavailableOxygenFromGasUploadButKeepsPositiveOxygen() throws Exception {
+        JsonNode zeroOxygen = payloadMapper.map(canonical("""
+                {
+                  "testDatetime": "2026-08-11T08:30:45+08:00",
+                  "inspection": { "purpose": "FOR_RENEWAL" },
+                  "vehicle": { "mvNo": "MV", "fuelType": "GAS" },
+                  "owner": { "ownerType": "INDIVIDUAL", "firstName": "Ana", "lastName": "Santos", "address": "Quezon City" },
+                  "technician": { "technicianName": "Tech" },
+                  "readings": { "co_pct": 0.61, "hc_ppm": 335, "co2_pct": 3.36, "o2_pct": 0.00, "lambda_value": 0.88 }
+                }
+                """), "CEC-ZERO-O2").payload();
+        assertThat(zeroOxygen.at("/inspection/o2").isMissingNode()).isTrue();
+        assertThat(zeroOxygen.at("/inspection/co").decimalValue()).isEqualByComparingTo("0.61");
+        assertThat(zeroOxygen.at("/inspection/co2").decimalValue()).isEqualByComparingTo("3.36");
+
+        JsonNode unavailableOxygen = payloadMapper.map(canonical("""
+                {
+                  "testDatetime": "2026-08-11T08:30:45+08:00",
+                  "inspection": { "purpose": "FOR_RENEWAL" },
+                  "vehicle": { "mvNo": "MV", "fuelType": "GAS" },
+                  "owner": { "ownerType": "INDIVIDUAL", "firstName": "Ana", "lastName": "Santos", "address": "Quezon City" },
+                  "technician": { "technicianName": "Tech" },
+                  "readings": { "co_pct": 0.61, "hc_ppm": 335, "co2_pct": 3.36, "o2_pct": null, "lambda_value": 0.88 }
+                }
+                """), "CEC-NO-O2").payload();
+        assertThat(unavailableOxygen.at("/inspection/o2").isMissingNode()).isTrue();
     }
 
     @Test

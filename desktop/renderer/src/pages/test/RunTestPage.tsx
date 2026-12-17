@@ -126,8 +126,10 @@ export default function RunTestPage() {
   const [awaitingResult, setAwaitingResult] = useState(false);
 
   useEffect(() => () => {
-    // A completed result is durable in the sidecar. Navigation must not erase
-    // its photo/CEC workflow or abort an already-finished test.
+    // A completed result is already durable in the sidecar and remains
+    // available in LTMS Upload. Do not restore the previous Run Test screen
+    // after the operator has navigated to another tab.
+    window.sessionStorage.removeItem(COMPLETED_TEST_SNAPSHOT_KEY);
     if (activeToken.current) {
       cancelled.current = true;
       captureAbort.current?.abort();

@@ -1,0 +1,872 @@
+openapi : 3.0.3
+info:
+  title: PETC API
+  description: REST API for PETC Interface
+  contact:
+    name: LTMS Support
+    email: support@lto.direct
+  version: 2.1.2
+servers:
+- url: petc.api.qa.lto.direct/ords/dl_interfaces
+  description: TEST/Quality Assurance Server
+- url: petc.api.lto.direct/ords/dl_interfaces
+  description: Production server
+paths:
+  /v2/cec/limits:
+    get:
+      summary: Get limits configured in LTMS
+      parameters:
+        - $ref: '#/components/parameters/username'
+        - $ref: '#/components/parameters/business_id'
+      security:
+        - bearerAuth: []
+      responses: 
+        '200':
+          $ref: '#/components/responses/okGetLimits'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '500':
+          $ref: '#/components/responses/internalServerError'
+  /v2/cec/upload:
+    post:
+      summary: Upload new CEC record
+      parameters:
+        - $ref: '#/components/parameters/username'
+        - $ref: '#/components/parameters/business_id'
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/uploadCEC_Request'
+      responses: 
+        '200':
+          $ref: '#/components/responses/okCECUpload'
+        '409':
+          $ref: '#/components/responses/conflictResponse'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '500':
+          $ref: '#/components/responses/internalServerError'
+  /v2/cec/replace:
+    put:
+      summary: Replace existing CEC record
+      parameters:
+        - $ref: '#/components/parameters/username'
+        - $ref: '#/components/parameters/business_id'
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/uploadCEC_Request'
+      responses: 
+        '200':
+          $ref: '#/components/responses/okCECUpload'
+        '409':
+          $ref: '#/components/responses/conflictResponse'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '500':
+          $ref: '#/components/responses/internalServerError'
+  /v2/cec/search_vehicle:
+    get:
+      summary: Displays vehicle details (mv_details), limits configured in LTMS (limits), latest uploaded cec details (latest_upload) and inspection parameter concerns(inspection_parameter_concerns).
+      parameters:
+        - $ref: '#/components/parameters/username'
+        - $ref: '#/components/parameters/business_id'
+        - $ref: '#/components/parameters/mv_file_number'
+        - $ref: '#/components/parameters/chassis_number'
+        - $ref: '#/components/parameters/engine_number'
+        - $ref: '#/components/parameters/plate_number'
+        - $ref: '#/components/parameters/purpose'
+        - $ref: '#/components/parameters/diesel_type'
+      security:
+        - bearerAuth: []
+      responses: 
+        '200':
+          $ref: '#/components/responses/okSearchMvRequest'
+        '409':
+          $ref: '#/components/responses/conflictSearchMvRequest'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '500':
+          $ref: '#/components/responses/internalServerError'
+  /v2/cec/search:
+    get:
+      summary: Displays detailed upload history for a specific CEC Number or the upload details for a specific INBOX ID.
+      parameters:
+        - $ref: '#/components/parameters/username'
+        - $ref: '#/components/parameters/business_id'
+        - $ref: '#/components/parameters/cec_number'
+        - $ref: '#/components/parameters/inbox_id'
+      security:
+        - bearerAuth: []
+      responses: 
+        '200':
+          $ref: '#/components/responses/okSearch'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '500':
+          $ref: '#/components/responses/internalServerError'
+  /v2/cec/upload_limits:
+    get:
+      summary: Displays configured limits for uploading( number of lanes, limit per lane, max upload per day, upload count and upload left), list of cec uploaded for the current day or specific date.
+      parameters:
+        - $ref: '#/components/parameters/username'
+        - $ref: '#/components/parameters/business_id'
+        - $ref: '#/components/parameters/search_date'
+      security:
+        - bearerAuth: []
+      responses: 
+        '200':
+          $ref: '#/components/responses/okUploadLimit'
+        '400':
+          $ref: '#/components/responses/badRequest'
+        '401':
+          $ref: '#/components/responses/unauthorized'
+        '404':
+          $ref: '#/components/responses/notFound'
+        '500':
+          $ref: '#/components/responses/internalServerError'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    username:
+      in: header
+      name: username
+      schema:
+        type: string
+      required: true
+      example: TEST_USERNAME
+      description: Username used to create the JWT. The user must be enrolled in the LTMS User Management and have the according privileges to use the endpoint.
+    business_id:
+      in: header
+      name: business-id
+      example: PE-24-12345
+      schema:
+        type: string
+      required: true 
+      description: LTMS business id assigned to the petc 
+    mv_file_number:
+      in: query
+      name: mv_file_number
+      example: 20400002073574
+      schema:
+        type: string
+      required: false
+      description: MV file number of the vehicle 
+    chassis_number:
+      in: query
+      name: chassis_number
+      example: KVR01050123
+      schema:
+        type: string
+      required: false
+      description: Chassis number of the vehicle
+    engine_number:
+      in: query
+      name: engine_number
+      example: KVR01050123
+      schema:
+        type: string
+      required: false
+      description: Engine number of the vehicle
+    plate_number:
+      in: query
+      name: plate_number
+      example: ABC123
+      schema:
+        type: string
+      required: false
+      description: Plate number of the vehicle ( official)
+    purpose:
+      in: query
+      name: purpose
+      example: FOR_INIT_REG
+      schema:
+        type: string
+      required: true
+      description: Purpose of the inspection; FOR_RENEWAL; for renewal, FOR_INIT_REG; for initial registration , FOR_COMPLIANCE ; for compliance of requirement to clear violation on the road
+    diesel_type:
+      in: query
+      name: diesel_type
+      example: TURBO
+      schema:
+        type: string
+      required: false
+      description: If fuel type of vehicle is DIESEL, this value must be filled. either TURBO or NATURAL
+    cec_number:
+      in: query
+      name: cec_number
+      example: 202312345012345
+      schema:
+        type: string
+      required: false
+      description: CEC number
+    inbox_id:
+      in: query
+      name: inbox_id
+      example: 86F0703CA2674A75E0537091640AD2C8
+      schema:
+        type: string
+      required: false
+      description: Unique identifier that can be found in the response of ALL endpoints
+    search_date:
+      in: query
+      name: search_date
+      example: 2024-10-20
+      schema:
+        type: string
+      required: false
+  headers:
+    errorCode:
+      description: Unique error code
+      schema:
+        type: integer
+    errorMsg:
+      description: Error description
+      schema:
+        type: string
+  responses:
+    okGetLimits:
+      description: Request OK for path /v2/cec/limits
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/InboxId'
+              - $ref: '#/components/schemas/all_limits'
+    okCECUpload:
+      description: Request OK for path /v2/cec/upload and /v2/cec/replace
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/main_response'
+              - $ref: '#/components/schemas/mv_details'
+              - $ref: '#/components/schemas/limits'
+    okSearchMvRequest:
+      description: Request OK for path /v2/cec/search_vehicle
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/InboxId'
+              - $ref: '#/components/schemas/mv_details'
+              - $ref: '#/components/schemas/limits'
+              - $ref: '#/components/schemas/latest_upload'
+    okSearch:
+      description: Request OK for path /v2/cec/search
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/InboxId'
+              - $ref: '#/components/schemas/is_used_in_transaction'
+              - $ref: '#/components/schemas/upload_history'
+    okUploadLimit:
+      description: Request OK for path /v2/cec/upload_limits
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/InboxId'
+              - $ref: '#/components/schemas/upload_config'
+    conflictSearchMvRequest:
+      description: There are missing vehicle details or limit configurations for the search vehicle in LTMS
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/InboxId'
+              - $ref: '#/components/schemas/mv_details'
+              - $ref: '#/components/schemas/latest_upload'
+              - $ref: '#/components/schemas/inspection_parameter_concerns'
+    conflictResponse:
+      description: There are missing vehicle details or limit configurations for the search vehicle in LTMS
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/InboxId'
+              - $ref: '#/components/schemas/mv_details'
+              - $ref: '#/components/schemas/inspection_parameter_concerns'
+    badRequest:
+      description: Bad Request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InboxId'
+      headers:
+        error_code:
+          $ref: '#/components/headers/errorCode'
+        error_msg:
+          $ref: '#/components/headers/errorMsg'
+    unauthorized:
+      description: Unauthorized
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InboxId'
+      headers:
+        error_code:
+          $ref: '#/components/headers/errorCode'
+        error_msg:
+          $ref: '#/components/headers/errorMsg'
+    notFound:
+      description: Not Found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/InboxId'
+      headers:
+        error_code:
+          $ref: '#/components/headers/errorCode'
+        error_msg:
+          $ref: '#/components/headers/errorMsg'
+    internalServerError:
+      description: Internal Server Error
+  schemas:
+    InboxId:
+      type: object
+      properties:
+        inbox_id:
+          type: string
+          maxLength: 32
+          example: 86F0703CA2674A75E0537091640AD2C8
+          description: Internal unique reference code to track and identify request
+    main_response:
+      allOf:
+        - $ref: '#/components/schemas/InboxId'
+        - $ref: '#/components/schemas/cec_number'
+        - type: object
+          properties:
+            evaluation: 
+              type: string
+              maxLength : 10
+              description: PASSED or FAILED, depends on parameter limits evaluations
+              enum: [PASSED,FAILED]
+            expiry_date: 
+              type: string
+              format: YYYY-MM-DDTHH24:MI:SS
+              example: 2023-04-17T23:02:00
+            reasons:
+              description: this array will only be displayed if evaluation is FAILED
+              type: array
+              items:
+                type: object
+                properties:
+                  code:
+                    type: number
+                    example: 101
+                  message:
+                    type: string
+                    example: This is error message
+    cec_number:
+      type: object
+      properties:
+        cec_number:
+          type: string
+          maxLength: 32
+          description: CEC number from center
+          format: YYYY+PETC_CODE+0+OR_NUMBER
+          example: 2023030120123456
+    owner:
+      type: object
+      properties:
+        owner:
+          type: object
+          required:
+            - address
+          properties:
+            last_name:
+              type: string
+              maxLength: 50
+              description: Last name of the owner
+              example: PENDUKO
+            middle_name:
+              type: string
+              maxLength: 50
+              description: Middle name of the owner
+              example: REYES
+            first_name:
+              type: string
+              maxLength: 50
+              description: First name of the owner
+              example: PEDRO
+            organization:
+              type: string
+              maxLength: 50
+              description: Last name of the owner
+              example: AGIMAT CORP.
+            address:
+              type: string
+              maxLength: 100
+              description: Last name of the owner
+              example: 123 BAGUMBAYAN ST. LONGOS, CALUMPIT, BULACAN
+    vehicle:
+      type: object
+      properties:
+        vehicle:
+          type: object
+          required:
+            - mv_file_number
+            - fuel_type
+            - dotr_vehicle_group
+            - classification
+          properties:
+            plate_number:
+              type: string
+              maxLength: 7
+              description: Plate number of the vehicle inspected. Only official plate are allowed.
+              example: ABC123
+            mv_file_number:
+              type: string
+              maxLength: 20
+              description: MV file number of the vehicle inspected
+              example: 020400002073574
+            chassis_number:
+              type: string
+              maxLength: 40
+              description: Chassis number of the vehicle inspected
+              example: KVR01050123
+            engine_number:
+              type: string
+              maxLength: 40
+              description: Engine number of the vehicle inspected
+              example: KVER01050321
+            diesel_type:
+              type: string
+              maxLength: 20
+              description: Diesel type of the vehicle inspected if fuel type is diesel
+              enum: ['TURBO','NATURAL']
+              example: TURBO
+    inspection_upload:
+      type: object
+      properties:
+        inspection:
+          type: object
+          required: 
+            - cec_number
+            - inspection_date
+            - purpose
+            - technician
+          properties:
+            cec_number:
+              type: string
+              maxLength: 14
+              format: YEAR + PETC CODE + 0 + OR NUMBER
+              example: 202312345012345
+            inspection_date:
+              type: string
+              maxLength: 21
+              description: Date and Time of the inspection
+              format: YYYY-MM-DDTHH24:MI:SS
+              example: 2023-04-17T23:02:00
+            purpose:
+              type: string
+              maxLength: 50
+              description: Purpose of the inspection; FOR_RENEWAL; for renewal, FOR_INIT_REG; for initial registration , FOR_COMPLIANCE ; for compliance of requirement to clear violation on the road
+              enum: ['FOR_RENEWAL','FOR_INIT_REG', 'FOR_COMPLIANCE']
+              example: FOR_RENEWAL
+            technician:
+              type: string
+              maxLength: 50
+              description: Full name of the inspector
+              example: JUAN DELA CRUZ
+            ave_d:
+              type: number
+              maxLength: 15
+              description: Opacity computation
+              example: 99
+            co:
+              type: number
+              maxLength: 15
+              description: Carbon monoxide value
+              example: 99
+            co2:
+              type: number
+              maxLength: 15
+              description: Carbon dioxide value
+              example: 99
+            o2:
+              type: number
+              maxLength: 15
+              description: Oxygen value
+              example: 99
+            nox:
+              type: number
+              maxLength: 15
+              description: Nitrogen oxide value
+              example: 99
+            temperature:
+              type: number
+              maxLength: 15
+              description: Temperature
+              example: 99
+            lambda:
+              type: number
+              maxLength: 15
+              description: Lambda
+              example: 99
+            hc:
+              type: number
+              maxLength: 15
+              description: Hydrocarbon value
+              example: 99
+            rpm:
+              type: number
+              maxLength: 15
+              description: Revolution per minute
+              example: 99
+    accreditation:
+      type: object
+      properties:
+        accreditation:
+          type: object
+          properties:
+            tesda_accr_no:
+              type: string
+              maxLength: 25
+              description: TESDA certification number
+              example: 1233456
+            tesda_exp_date:
+              type: string
+              maxLength: 21
+              description: TESDA certification expiry date
+              format: YYYY-MM-DDTHH24:MI:SS
+              example: 2023-04-17T23:02:00
+            petc_accr_exp:
+              type: string
+              maxLength: 21
+              description: PETC accreditation expiry date
+              format: YYYY-MM-DDTHH24:MI:SS
+              example: 2023-04-17T23:02:00
+            petc_auth_exp:
+              type: string
+              maxLength: 21
+              description: PETC authorization expiry date
+              format: YYYY-MM-DDTHH24:MI:SS
+              example: 2023-04-17T23:02:00
+    uploadCEC_Request:
+      description: This object shows the main body of the request
+      allOf:
+        - $ref: '#/components/schemas/owner'
+        - $ref: '#/components/schemas/vehicle'
+        - $ref: '#/components/schemas/inspection_upload'
+        - $ref: '#/components/schemas/accreditation'
+    min_max:
+      type: object
+      properties:
+        min: 
+          type: integer
+          description: Minimum value of the field
+          example: 0
+        max:
+          type: integer
+          description: Maximum value of the field
+          example: 100
+    from_to:
+      type: object
+      properties:
+        from: 
+          type: string
+          description: Accepted starting date
+          format: YYYY-MM-DDTHH24:MI:SS
+          example: 2023-04-17T23:02:00
+        to:
+          type: string
+          description: Accepted end date
+          format: YYYY-MM-DDTHH24:MI:SS
+          example: 2023-04-187T23:02:00
+    conditions:
+      type: object
+      properties: 
+        dotr_vehicle_group:
+          type: string
+          description: Vehicle group that categorizes limits based on DOTR memorandum
+          enum: [LIGHT,HEAVY, MOTORCYCLE]
+        vehicle_categories:
+          type: array
+          description: List of vehicle categories under the DOTr vehicle group
+          items:
+            type: string
+          example: ["SUV","PASSENGER_CAR","UV"]
+        gross_weight:
+          type: number
+          description: Gross weight of vehicle
+          example: 123
+        initial_registration_date_range:
+          allOf:
+          - $ref: '#/components/schemas/from_to'
+          - description: Date range for initial registration date
+        fuel_type:
+          type: string
+          description: Fuel type of the vehicle
+          example: GAS
+        is_1km_above_sea_level:
+          type: boolean 
+          description: Flag to identify if petc location is 1km above sea level.
+          example: 0
+        is_turbocharged:
+          type: boolean 
+          description: Flag to identify if vehicle is turbocharged.
+          example: 0
+    gas_analyzer:
+      description: this object will only be shown if fuel type is NOT IN ( DIESEL, ELECTRIC)
+      type: object
+      properties:
+        hc:
+          $ref: '#/components/schemas/min_max'
+        co:
+          $ref: '#/components/schemas/min_max'
+        co2:
+          $ref: '#/components/schemas/min_max'
+        o2:
+          $ref: '#/components/schemas/min_max'
+        nox:
+          $ref: '#/components/schemas/min_max'
+    opacity:
+      description: this object will only be shown if fuel type is DIESEL
+      type: object
+      properties:
+        ave_d:
+          $ref: '#/components/schemas/min_max'
+    limits:
+      type: object
+      description : This will diplay the vehicle limits. If all vehicle details are found and no issue is found in a vehicle, limits will be displayed. In case this object is not in the response, check object inspection_parameter_concerns for cause/reason.
+      properties:
+        limits:
+          allOf:
+            - $ref: '#/components/schemas/conditions'
+            - $ref: '#/components/schemas/opacity'
+            - $ref: '#/components/schemas/gas_analyzer'
+    all_limits:
+      type: object
+      description : This will diplay ALL limits.
+      properties:
+        limits:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/conditions'
+              - $ref: '#/components/schemas/opacity'
+              - $ref: '#/components/schemas/gas_analyzer'
+    mv_details:
+      type: object
+      description: This object shows the vehicle details especially the details used to fetch the limits. If vehicle is found in LTMS or Legacy Table, vehicle details will always be displayed, otherwise error 'Vehicle not found' will be displayed in the header. 
+      properties:
+        mv_details:
+          type: object
+          properties:
+            mv_details_complete:
+              type: boolean
+              maxLength: 5
+              description: Flag to identify if vehicle details are completely found in LTMS. If one or many parameters is not found or null , it will be tagged as false
+              example: true
+            mv_file_number:
+              type: string
+              maxLength: 20
+              description: MV file number of the vehicle 
+              example: 020400002073574
+            plate_number:
+              type: string
+              maxLength: 7
+              description: Plate number of the vehicle. Only official plate are allowed.
+              example: ABC123
+            chassis_number:
+              type: string
+              maxLength: 40
+              description: Chassis number of the vehicle 
+              example: KVR01050123
+            engine_number:
+              type: string
+              maxLength: 40
+              description: Engine number of the vehicle 
+              example: KVER01050321
+            fuel_type:
+              type: string
+              maxLength: 128
+              description: Fuel type of the vehicle
+              example: Gas
+            vehicle_category:
+              type: string
+              maxLength: 128
+              description: Vehicle category of the vehicle 
+              example: MOTORCYCLE
+            gross_weight:
+              type: number
+              maxLength: 7
+              description: Gross weight of the vehicle
+              example: 123
+            first_init_reg_date:
+              type: string
+              maxLength: 40
+              description: Initial registration date of the vehicle
+              example: KVER01050321
+    latest_upload:
+      type: object
+      description: This object will display the latest cec details for the same vehicle in the same organization. this will not be displayed if no record is found
+      properties:
+        latest_upload:
+          type: object
+          properties:
+            cec_number:
+              type: string
+              maxLength: 14
+              format: YEAR + PETC CODE + 0 + OR NUMBER
+              example: 202312345012345
+            evaluation: 
+              type: string
+              maxLength : 10
+              description: PASSED or FAILED, depends on parameter limits evaluations
+              enum: [PASSED,FAILED]
+            inspection_date:
+              type: string
+              maxLength: 21
+              description: Last inspection date for the vehicle
+              format: YYYY-MM-DDTHH24:MI:SS
+              example: 2023-04-17T23:02:00
+            next_possible_inspection_date:
+              type: string
+              maxLength: 21
+              description: Date where the vehicle is allowed to do an inspection again
+              format: YYYY-MM-DDTHH24:MI:SS
+              example: 2023-04-17T23:02:00
+    error_details:
+      type: object
+      properties:
+        code:
+          type: number
+          example: 101
+          description: LTMS error code
+        message:
+          type: string
+          example: This is error message
+          description: LTMS error message / description
+    inspection_parameter_concerns:
+      type: object
+      description : This object will display all missing vehicle details concerning the fetching of limits. If this is not fixed, uploading of CEC will be impossible. This will be displayed if there are missing vehicle details or the limits are configured incorrectly internally by LTO.
+      properties:
+        inspection_parameter_concerns:
+          type: array
+          items:
+            $ref: '#/components/schemas/error_details'
+    upload_config:
+      type: object
+      properties:
+        number_of_lanes:
+          type: integer
+          example: 3
+          description: Number of lanes declared by Center
+        max_limit_per_lane:
+          type: integer
+          example: 80
+          description: Maximum number of vehicles that can be tested in each lane
+        max_upload_per_day:
+          type: integer
+          example: 240
+          description: Total uploads per day allowed per Center. Computed by number_of_lanes*max_limit_per_lane
+        upload_count:
+          type: integer
+          example: 230
+          description: Record count uploaded for the specific search_date. If search_date is null, it automatically checks the current day.
+        upload_left:
+          type: integer
+          example: 10
+          description: Number of uploads left allowed for the center for the specific search_date. If search_date is null, it automatically checks the current day.
+        uploaded_cecs:
+          type: array
+          description: This array shows the list of CECs uploaded for the specific search_date.
+          items:
+            type: string
+          example: ["20241234501234567","20241234501234567"]
+    request_details:
+      type: object
+      description: This object shows all information regarding the request.
+      properties:
+        upload_date:
+          description: record upload date logged by API
+          format: YYYY-MM-DDTHH24:MI:SS
+          example: 2023-04-17T23:02:00
+        remote_address:
+          type: string
+          example: 190.10.10.23
+          description: IP address of the uploader
+        service_name:
+          type: string
+          example: /DL_INTERFACES/V2/CEC/UPLOAD
+          description: Endpoint used to send the request
+        request_method:
+          type: string
+          example: POST
+          description: Request method used to send the request
+        uploaded_by:
+          type: string
+          example: PETC_12345_USER
+          description: Username of the center that uploaded the request
+        request_body:
+          $ref: '#/components/schemas/uploadCEC_Request'
+    response_details:
+      type: object
+      description: This object displays all information regarding the response of the API
+      properties:
+        status:
+          type: number
+          example: 200
+          description: http status code shown from the response of the API
+        response_header:
+          $ref: '#/components/schemas/error_details'
+        response_body:
+          allOf:
+            - $ref: '#/components/schemas/main_response'
+            - $ref: '#/components/schemas/mv_details'
+            - $ref: '#/components/schemas/limits'
+    is_used_in_transaction: 
+      type: object
+      properties:
+        is_used_in_trx:
+          type: boolean
+          description: Flag to identify if the cec number is already used in a transaction
+    upload_history:
+      type: object
+      properties:
+        cec_upload_history:
+          type: array
+          items:
+            type: object
+            properties:
+              request_details:
+                $ref: '#/components/schemas/request_details'
+              response_details:
+                $ref: '#/components/schemas/response_details'
+              

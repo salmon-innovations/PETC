@@ -1,0 +1,11 @@
+{
+  "region": "ap-southeast-1",
+  "logGroup": "/ecs/petc-prod-api",
+  "logStream": "irds-schema-check/irds-schema/cdb664dbc44046e6ab0b7aeecb6a886d",
+  "event": {
+    "timestamp": 1797477102693,
+    "message": "IRDS_METADATA lto_petcdb.digiflash.o2 type=decimal(10,2) nullable=YES default=null"
+  },
+  "timestampUTC": "2026-12-17T03:11:42.693Z",
+  "metadataQuery": "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA='lto_petcdb' AND TABLE_NAME='digiflash' AND COLUMN_NAME='o2'"
+}

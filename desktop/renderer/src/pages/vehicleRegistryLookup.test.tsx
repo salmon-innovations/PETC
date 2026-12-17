@@ -27,6 +27,13 @@ vi.mock("../api/sidecarClient", async (importOriginal) => {
   };
 });
 
+vi.mock("../components/CameraStream", async () => {
+  const React = await import("react");
+  return {
+    CameraStream: React.forwardRef((_props, _ref) => null),
+  };
+});
+
 const testRecord: EmissionTest = {
   id: "test-1",
   plateNumber: "ABC1234",
@@ -55,7 +62,7 @@ function renderPage(page: ReactNode, path = "/") {
   client.setQueryData(["tests", "pending-ltms"], [testRecord]);
   client.setQueryData(["test-detail", testRecord.id], { readings: {}, photos: [] });
 
-  render(
+  return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         {page}
@@ -66,12 +73,37 @@ function renderPage(page: ReactNode, path = "/") {
 
 afterEach(() => {
   cleanup();
+  window.sessionStorage.clear();
   vi.unstubAllEnvs();
   vi.resetModules();
   lookupVehicle.mockReset();
   getAddressProvinces.mockReset();
   getAddressCities.mockReset();
   getAddressBarangays.mockReset();
+});
+
+it("resets the Run Test screen after navigating away", () => {
+  window.sessionStorage.setItem("petc.run-test.completed.v1", JSON.stringify({
+    step: "done",
+    result: {
+      testId: "completed-test",
+      sessionToken: "completed-session",
+      passFail: true,
+      fuelType: "DIESEL",
+      readings: { k: 1.2 },
+      capturedAt: "2026-12-17T02:00:00Z",
+      captureSequence: null,
+    },
+    captureSequence: null,
+  }));
+
+  const firstVisit = renderPage(<RunTestPage />);
+  expect(screen.getByText("Opacity Test Complete")).toBeInTheDocument();
+  firstVisit.unmount();
+
+  renderPage(<RunTestPage />);
+  expect(screen.getByRole("button", { name: "Perform Test" })).toBeInTheDocument();
+  expect(screen.queryByText("Opacity Test Complete")).not.toBeInTheDocument();
 });
 
 it("does not look up a plate while registry lookup is disabled", () => {

@@ -146,7 +146,7 @@ public final class LtmsCecPayloadMapper {
             putReading(target, "co", readings, "co_pct");
             putReading(target, "hc", readings, "hc_ppm");
             putReading(target, "co2", readings, "co2_pct");
-            putReading(target, "o2", readings, "o2_pct");
+            putOptionalOxygenReading(target, readings);
             // MQ-550 reports NO, while LTMS expects NOx.  The conversion has
             // not been approved; forwarding a machine NO value of zero as
             // NOx=0 makes LTMS reject the whole GAS submission.  NOx is an
@@ -185,6 +185,23 @@ public final class LtmsCecPayloadMapper {
         } else {
             throw invalid("readings." + sourceField + " must be a JSON number or null");
         }
+    }
+
+    /**
+     * LTMS rejects a numeric O2 value of zero.  Its v2 schema does not require
+     * the O2 property, so preserve the captured value in the canonical record
+     * and omit the transport property when oxygen was unavailable or exactly
+     * zero.  This intentionally differs from {@link #putReading}: JSON null is
+     * not sent because the LTMS schema declares O2 as a number.
+     */
+    private static void putOptionalOxygenReading(ObjectNode target, ObjectNode source) {
+        JsonNode value = source.get("o2_pct");
+        if (value == null || value.isNull()) return;
+        if (!value.isNumber()) {
+            throw invalid("readings.o2_pct must be a JSON number or null");
+        }
+        if (value.decimalValue().compareTo(java.math.BigDecimal.ZERO) == 0) return;
+        target.set("o2", value);
     }
 
     private static void putNull(ObjectNode target, String... fields) {
