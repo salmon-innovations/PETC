@@ -4,9 +4,11 @@ Protocol recovered from a physical MQ-550 on 2026-08-05.
 
 Serial configuration: 9600 baud, 8 data bits, no parity, 1 stop bit.
 
-The analyzer is queried with a single ``0x03`` byte. A measurement response is
-17 bytes: ``ACK`` (``0x06``), seven unsigned big-endian 16-bit measurements,
-and an unsigned big-endian 16-bit checksum. ``0x15`` is returned when the
+The analyzer is queried with a single ``0x03`` byte. Older firmware returns a
+17-byte measurement response: ``ACK`` (``0x06``), seven unsigned big-endian
+16-bit measurements, and an unsigned big-endian 16-bit checksum. The physical
+MQ-550 deployed at Marilao returns the extended 19-byte form, with an oil
+temperature word immediately before lambda. ``0x15`` is returned when the
 analyzer is busy or cannot satisfy the request.
 
 The tested MQ-550 accepts one measurement transaction per serial connection.
@@ -32,7 +34,9 @@ PUMP_OFF_COMMAND = b"\x02"
 CURRENT_ANALYSIS_REQUEST = b"\x03"
 ACK = 0x06
 BUSY = 0x15
-FRAME_LENGTH = 17
+LEGACY_FRAME_LENGTH = 17
+EXTENDED_FRAME_LENGTH = 19
+MEASUREMENT_FRAME_LENGTHS = (EXTENDED_FRAME_LENGTH, LEGACY_FRAME_LENGTH)
 PORT_RESET_DELAY_SECONDS = 0.25
 # The vendor program treats an MQ-550 reading as a one-shot exchange on a
 # freshly opened port.  A busy byte or a lost first command must therefore be
@@ -49,19 +53,27 @@ def measurement_checksum(values: tuple[int, ...]) -> int:
 
 
 def parse_measurement_frame(frame: bytes) -> GasReading | None:
-    """Decode one complete 17-byte MQ-550 measurement frame."""
-    if len(frame) != FRAME_LENGTH or frame[0] != ACK:
+    """Decode one complete legacy or extended MQ-550 measurement frame."""
+    if len(frame) not in MEASUREMENT_FRAME_LENGTHS or frame[0] != ACK:
         return None
 
+    measurement_word_count = 8 if len(frame) == EXTENDED_FRAME_LENGTH else 7
     values = tuple(
         int.from_bytes(frame[offset : offset + 2], "big")
-        for offset in range(1, 15, 2)
+        for offset in range(1, 1 + (measurement_word_count * 2), 2)
     )
-    received_checksum = int.from_bytes(frame[15:17], "big")
+    checksum_offset = 1 + (measurement_word_count * 2)
+    received_checksum = int.from_bytes(frame[checksum_offset : checksum_offset + 2], "big")
     if received_checksum != measurement_checksum(values):
         return None
 
-    hc_raw, co_raw, co2_raw, o2_raw, no_raw, rpm_raw, lambda_raw = values
+    if measurement_word_count == 8:
+        hc_raw, co_raw, co2_raw, o2_raw, no_raw, rpm_raw, oil_temp_raw, lambda_raw = values
+        oil_temp_c: float | None = float(oil_temp_raw)
+    else:
+        hc_raw, co_raw, co2_raw, o2_raw, no_raw, rpm_raw, lambda_raw = values
+        oil_temp_c = None
+
     return GasReading(
         co_pct=co_raw / 100.0,
         hc_ppm=float(hc_raw),
@@ -70,20 +82,21 @@ def parse_measurement_frame(frame: bytes) -> GasReading | None:
         lambda_value=lambda_raw / 100.0,
         no_ppm=float(no_raw),
         rpm=rpm_raw,
-        oil_temp_c=None,
+        oil_temp_c=oil_temp_c,
     )
 
 
 def iter_measurement_frames(raw: bytes):
     """Yield checksum-valid MQ-550 measurement frames from a raw buffer."""
-    last_start = len(raw) - FRAME_LENGTH
-    for start in range(last_start + 1):
+    for start in range(len(raw)):
         if raw[start] != ACK:
             continue
-        frame = raw[start : start + FRAME_LENGTH]
-        if parse_measurement_frame(frame) is None:
-            continue
-        yield frame
+        for frame_length in MEASUREMENT_FRAME_LENGTHS:
+            frame = raw[start : start + frame_length]
+            if parse_measurement_frame(frame) is None:
+                continue
+            yield frame
+            break
 
 
 class CartesykjGasAnalyzer(SerialAnalyzer):

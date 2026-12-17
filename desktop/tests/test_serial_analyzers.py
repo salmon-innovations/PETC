@@ -312,6 +312,9 @@ def test_koeng_restore_standby_is_sent_once():
 MQ550_CAPTURE = bytes.fromhex(
     "06 00 FC 00 0E 02 6A 00 02 00 00 00 00 00 60 03 DC"
 )
+MQ550_EXTENDED_CAPTURE = bytes.fromhex(
+    "06 00 00 01 6E 00 DD 00 3B 00 00 00 00 00 00 00 4B 02 D7"
+)
 
 
 def test_cartesykj_parses_verified_live_capture():
@@ -330,6 +333,21 @@ def test_cartesykj_parses_verified_live_capture():
 def test_cartesykj_checksum_matches_verified_capture():
     values = (252, 14, 618, 2, 0, 0, 96)
     assert cartesykj_checksum(values) == 0x03DC
+
+
+def test_cartesykj_parses_extended_frame_with_oil_temperature():
+    reading = parse_cartesykj_frame(MQ550_EXTENDED_CAPTURE)
+
+    assert reading is not None
+    assert reading.hc_ppm == pytest.approx(0)
+    assert reading.co_pct == pytest.approx(3.66)
+    assert reading.co2_pct == pytest.approx(2.21)
+    assert reading.o2_pct == pytest.approx(0.59)
+    assert reading.no_ppm == pytest.approx(0)
+    assert reading.rpm == 0
+    assert reading.oil_temp_c == pytest.approx(0)
+    assert reading.lambda_value == pytest.approx(0.75)
+    assert cartesykj_checksum((0, 366, 221, 59, 0, 0, 0, 75)) == 0x02D7
 
 
 def test_cartesykj_rejects_bad_checksum_or_incomplete_frame():
