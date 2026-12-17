@@ -61,3 +61,10 @@ def test_submission_preflight_rejects_incomplete_motorcycle_or_owner_data(path, 
 
     with pytest.raises(HTTPException, match=message):
         _validate_submission_payload(payload, current_test(), gas_readings(), photo_count=1)
+
+
+def test_submission_preflight_accepts_owner_without_zip_code() -> None:
+    payload = valid_submission_payload()
+    payload["owner"]["zipCode"] = ""
+
+    _validate_submission_payload(payload, current_test(), gas_readings(), photo_count=1)

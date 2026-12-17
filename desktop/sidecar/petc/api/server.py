@@ -3155,7 +3155,7 @@ def _validate_submission_payload(payload: dict, test, readings: dict, photo_coun
     _require_nonblank(owner.get("city"), "owner.city")
     _require_nonblank(owner.get("barangay"), "owner.barangay")
     zip_code = str(owner.get("zipCode") or "").strip()
-    if not (len(zip_code) == 4 and zip_code.isdigit()):
+    if zip_code and not (len(zip_code) == 4 and zip_code.isdigit()):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "owner.zipCode must be a 4-digit ZIP code")
     _require_nonblank(technician.get("technicianName"), "technician.technicianName")
     _require_nonblank(technician.get("technicianId"), "approved technician selection")
