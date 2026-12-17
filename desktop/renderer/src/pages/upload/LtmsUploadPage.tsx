@@ -705,9 +705,13 @@ function OwnerStep({ owner, onChange, onBack, onNext }: {
         ) : (
           <SelectField label="Barangay" value={owner.barangay} options={barangays.map((item) => displayAddressName(item.name))} onChange={(barangay) => updateAddress({ barangay: displayAddressName(barangay) })} />
         )}
-        <TextField label="Zip Code" value={owner.zipCode} onChange={(value) => updateAddress({ zipCode: value.replace(/\D/g, "").slice(0, 4) })} />
+        <ReadOnlyField
+          label="ZIP Code"
+          value={owner.zipCode}
+          helperText={owner.zipCode ? "Filled automatically from the selected city or municipality." : "Select a city or municipality to fill this automatically."}
+        />
       </div>
-      {addressDirectoryError && <p className="text-xs font-medium text-amber-700">The Philippine address directory is unavailable. Complete the address and ZIP code manually.</p>}
+      {addressDirectoryError && <p className="text-xs font-medium text-amber-700">The Philippine address directory is unavailable. Reconnect and select the owner address so the ZIP code can be filled automatically.</p>}
       <FooterNav nextDisabled={!valid} onBack={onBack} onNext={onNext} />
     </section>
   );
@@ -1169,6 +1173,23 @@ function TextField({ label, value, type = "text", badge, placeholder, onChange }
         onChange={(event) => onChange(event.target.value)}
         className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-base text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[46px] shadow-xs"
       />
+    </label>
+  );
+}
+
+function ReadOnlyField({ label, value, helperText }: { label: string; value: string; helperText: string }) {
+  return (
+    <label className="block space-y-1.5">
+      <span className="text-sm font-bold text-slate-700">{label}</span>
+      <input
+        type="text"
+        value={value}
+        readOnly
+        aria-label={label}
+        aria-describedby="zip-code-help"
+        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-base text-slate-700 min-h-[46px] shadow-xs"
+      />
+      <span id="zip-code-help" className="block text-xs text-slate-500">{helperText}</span>
     </label>
   );
 }

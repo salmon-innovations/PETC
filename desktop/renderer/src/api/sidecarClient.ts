@@ -11,6 +11,12 @@ let _client: AxiosInstance | null = null;
 
 let _baseUrl: string | null = null;
 
+// The sidecar keeps a foreground LTMS submission open for up to 60 seconds
+// while it polls for the final result.  These calls must outlive that wait;
+// otherwise the desktop shows a client timeout after the cloud has accepted
+// the submission and tempts the operator to create a duplicate retry.
+const LTMS_FOREGROUND_REQUEST_TIMEOUT_MS = 75_000;
+
 async function client(): Promise<AxiosInstance> {
   if (!_client) {
     _baseUrl = await window.petcBridge.getSidecarUrl();
@@ -643,7 +649,9 @@ export const sidecarClient = {
 
   async submitUpload(payload: Record<string, unknown>): Promise<LtmsSubmitResponse> {
     const c = await client();
-    const { data } = await c.post("/api/v1/upload/submit", { payload });
+    const { data } = await c.post("/api/v1/upload/submit", { payload }, {
+      timeout: LTMS_FOREGROUND_REQUEST_TIMEOUT_MS,
+    });
     return data;
   },
 
@@ -653,7 +661,9 @@ export const sidecarClient = {
     options: { reupload?: boolean; retry_action_required?: boolean; reason?: string } = {},
   ): Promise<LtmsSubmitResponse> {
     const c = await client();
-    const { data } = await c.put(`/api/v1/upload/reconcile/${submissionId}`, { payload, ...options });
+    const { data } = await c.put(`/api/v1/upload/reconcile/${submissionId}`, { payload, ...options }, {
+      timeout: LTMS_FOREGROUND_REQUEST_TIMEOUT_MS,
+    });
     return data;
   },
 

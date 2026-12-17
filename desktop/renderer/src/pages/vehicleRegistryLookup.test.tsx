@@ -120,13 +120,14 @@ it("accepts manually entered vehicle and owner details with lookup disabled", as
   }
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   for (const field of [
-    "Last Name", "First Name", "Street Name", "Province", "City / Municipality", "Barangay", "Zip Code",
+    "Last Name", "First Name", "Street Name", "Province", "City / Municipality", "Barangay",
   ]) {
     const input = await screen.findByLabelText(field);
     expect(input).toHaveValue("");
-    fireEvent.change(input, { target: { value: field === "Zip Code" ? "3019" : "MANUAL" } });
+    fireEvent.change(input, { target: { value: "MANUAL" } });
   }
-  expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+  expect(screen.getByLabelText("ZIP Code")).toHaveValue("");
+  expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
 });
 
 it("fills vehicle and owner details and allows a re-query when lookup is enabled", async () => {
@@ -177,11 +178,18 @@ it("uses uppercase address selectors, loads barangays, and fills Guiguinto ZIP",
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   await screen.findByLabelText("Province");
 
+  fireEvent.change(screen.getByLabelText("Last Name"), { target: { value: "CRUZ" } });
+  fireEvent.change(screen.getByLabelText("First Name"), { target: { value: "ANA" } });
+  fireEvent.change(screen.getByLabelText("Street Name"), { target: { value: "TEST STREET" } });
+  expect(screen.getByLabelText("Middle Name")).toHaveValue("");
+
   fireEvent.change(screen.getByLabelText("Province"), { target: { value: "BULACAN" } });
   await waitFor(() => expect(getAddressCities).toHaveBeenCalledWith("031400000"));
   fireEvent.change(screen.getByLabelText("City / Municipality"), { target: { value: "GUIGUINTO" } });
   await waitFor(() => expect(getAddressBarangays).toHaveBeenCalledWith("031409000"));
-  expect(screen.getByLabelText("Zip Code")).toHaveValue("3015");
+  expect(screen.getByLabelText("ZIP Code")).toHaveValue("3015");
+  expect(screen.getByLabelText("ZIP Code")).toHaveAttribute("readonly");
   fireEvent.change(screen.getByLabelText("Barangay"), { target: { value: "TABE" } });
   expect(screen.getByLabelText("Barangay")).toHaveValue("TABE");
+  expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
 });
