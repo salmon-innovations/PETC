@@ -35,6 +35,14 @@ class IrdsRecordMapperTest {
         assertEquals(100, row.get("hc")); assertEquals(new BigDecimal("0.32"), row.get("co"));
         assertEquals(BigDecimal.ZERO, row.get("opacity"));
     }
+    @Test void blankOptionalMiddleNameIsTreatedAsAbsent() throws Exception {
+        var request = payload("GAS");
+        ((ObjectNode) request.path("owner")).put("middleName", "");
+
+        var row = mapper.map(request, meta, image).values();
+
+        assertEquals("ANA SANTOS", row.get("mv_owner"));
+    }
     @Test void twoToneOrCrColorUsesPrimaryColorForTheConstrainedIrdsColumn() throws Exception {
         var request = payload("GAS");
         ((ObjectNode) request.path("vehicle")).put("color", "GREEN/WHITE");

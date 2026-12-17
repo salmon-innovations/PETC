@@ -83,8 +83,9 @@ public final class IrdsRecordMapper {
     private static String optional(JsonNode node, String field) {
         JsonNode value = node.path(field);
         if (value.isMissingNode() || value.isNull()) return null;
-        if (!value.isTextual() || value.textValue().isBlank()) throw new IllegalArgumentException("Invalid IRDS field: " + field);
-        return value.textValue();
+        if (!value.isTextual()) throw new IllegalArgumentException("Invalid IRDS field: " + field);
+        String text = value.textValue().trim();
+        return text.isEmpty() ? null : text;
     }
     /**
      * IRDS accepts at most ten characters for its color column, while an OR/CR
