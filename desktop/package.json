@@ -1,6 +1,6 @@
 {
   "name": "petc-desktop",
-  "version": "0.1.85",
+  "version": "0.1.112",
   "description": "DIGIFLASH — Electron + Python sidecar for emission testing centers",
   "private": true,
   "main": "electron/dist/main.js",

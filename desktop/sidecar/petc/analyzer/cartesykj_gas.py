@@ -103,6 +103,8 @@ class CartesykjGasAnalyzer(SerialAnalyzer):
         self._next_transaction_timer: threading.Timer | None = None
         self._latest_live: dict[str, AnalyzerResult] = {}
         self._terminal_errors: dict[str, str] = {}
+        self._pump_started = False
+        self._last_response_bytes = b""
 
     def start_test(self, fuel_type: FuelType | None = None) -> str:
         """Start one MQ-550 transaction on a freshly opened serial port."""
@@ -114,6 +116,8 @@ class CartesykjGasAnalyzer(SerialAnalyzer):
             self._active_token = token
             self._consecutive_failures = 0
             self._terminal_errors.pop(token, None)
+            self._pump_started = False
+            self._last_response_bytes = b""
             self._start_transaction(token)
             return token
 
@@ -131,6 +135,7 @@ class CartesykjGasAnalyzer(SerialAnalyzer):
         with self._protocol_lock:
             if not self._test_active:
                 return None
+            self._last_response_bytes = raw[-64:]
 
         for frame in iter_measurement_frames(raw):
             reading = parse_measurement_frame(frame)
@@ -250,6 +255,7 @@ class CartesykjGasAnalyzer(SerialAnalyzer):
         with self._protocol_lock:
             self._test_active = False
             self._active_token = None
+            self._pump_started = False
 
     def _start_transaction(self, token: str, *, background: bool = False) -> None:
         """Start one fresh-connection transaction outside the read thread."""
@@ -269,15 +275,16 @@ class CartesykjGasAnalyzer(SerialAnalyzer):
             self._arm_response_timeout(token, generation)
 
     def _open_fresh_connection_and_request(self) -> None:
-        """Open, drain, write and flush exactly one MQ-550 request."""
-        # Call the serial base directly: this is an internal retry and must not
-        # clear the active test or discard its pending session.
-        super().disconnect()
-        time.sleep(PORT_RESET_DELAY_SECONDS)
-        super().connect()
-        if self._serial is None:
-            raise RuntimeError("MQ-550 serial connection was not created")
-        self._serial.reset_input_buffer()
+        """Prime the pump once, then request one MQ-550 measurement."""
+        if not self._pump_started:
+            self._open_fresh_connection()
+            self._serial.write(PUMP_ON_COMMAND)
+            self._serial.flush()
+            self._pump_started = True
+            logger.info("MQ-550 Pump On command sent on %s", self._port)
+
+        self._open_fresh_connection()
+        self._last_response_bytes = b""
         # The reader thread is already running after connect().  Mark the
         # transaction active before the request is written so an immediate
         # 17-byte response cannot be discarded as an inactive frame.
@@ -288,6 +295,17 @@ class CartesykjGasAnalyzer(SerialAnalyzer):
         # Windows can defer the one-byte request while the UI is already
         # polling /live, leaving it in Sampling with no frame to display.
         self._serial.flush()
+
+    def _open_fresh_connection(self) -> None:
+        """Open a new MQ-550 serial transaction, ready for exactly one command."""
+        # Call the serial base directly: this is an internal retry and must not
+        # clear the active test or discard its pending session.
+        super().disconnect()
+        time.sleep(PORT_RESET_DELAY_SECONDS)
+        super().connect()
+        if self._serial is None:
+            raise RuntimeError("MQ-550 serial connection was not created")
+        self._serial.reset_input_buffer()
 
     def _fail_active_transaction_soon(self) -> None:
         with self._protocol_lock:
@@ -344,6 +362,13 @@ class CartesykjGasAnalyzer(SerialAnalyzer):
                 self._consecutive_failures += 1
                 failures = self._consecutive_failures
             if failures >= MAX_TRANSACTION_ATTEMPTS:
+                response = self._last_response_bytes.hex(" ") or "no bytes received"
+                logger.warning(
+                    "MQ-550 did not provide a valid frame on %s after %d attempts; last response: %s",
+                    self._port,
+                    failures,
+                    response,
+                )
                 message = (
                     "MQ-550 did not return a valid measurement after three fresh COM port attempts. "
                     "Check the analyzer and start a new test."

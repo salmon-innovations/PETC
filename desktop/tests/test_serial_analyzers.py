@@ -33,6 +33,7 @@ from petc.analyzer.koeng_diesel import (
 )
 from petc.analyzer.cartesykj_gas import (
     CURRENT_ANALYSIS_REQUEST as CARTESYKJ_CURRENT_ANALYSIS_REQUEST,
+    PUMP_ON_COMMAND as CARTESYKJ_PUMP_ON_COMMAND,
     PUMP_OFF_COMMAND as CARTESYKJ_PUMP_OFF_COMMAND,
     CartesykjGasAnalyzer,
     measurement_checksum as cartesykj_checksum,
@@ -567,7 +568,7 @@ def test_cartesykj_read_result_still_returns_capture_when_pump_off_fails(monkeyp
     assert not analyzer._test_active
 
 
-def test_cartesykj_reopens_port_and_sends_one_request_per_test(monkeypatch):
+def test_cartesykj_primes_the_pump_then_sends_one_request_per_test(monkeypatch):
     class _FakeSerial:
         is_open = True
 
@@ -597,9 +598,12 @@ def test_cartesykj_reopens_port_and_sends_one_request_per_test(monkeypatch):
 
     token = analyzer.start_test(FuelType.GAS)
 
-    assert connection_events == ["disconnect", ("sleep", 0.25), "connect"]
-    assert fake.input_resets == 1
-    assert fake.writes == [CARTESYKJ_CURRENT_ANALYSIS_REQUEST]
+    assert connection_events == [
+        "disconnect", ("sleep", 0.25), "connect",
+        "disconnect", ("sleep", 0.25), "connect",
+    ]
+    assert fake.input_resets == 2
+    assert fake.writes == [CARTESYKJ_PUMP_ON_COMMAND, CARTESYKJ_CURRENT_ANALYSIS_REQUEST]
     assert token in analyzer._pending
     assert analyzer.poll_command() is None
     analyzer.stop_acquisition()
@@ -641,8 +645,13 @@ def test_cartesykj_retries_a_missing_response_on_fresh_connections(monkeypatch):
     assert connection_events == [
         "disconnect", ("sleep", 0.25), "connect",
         "disconnect", ("sleep", 0.25), "connect",
+        "disconnect", ("sleep", 0.25), "connect",
     ]
-    assert fake.writes == [CARTESYKJ_CURRENT_ANALYSIS_REQUEST, CARTESYKJ_CURRENT_ANALYSIS_REQUEST]
+    assert fake.writes == [
+        CARTESYKJ_PUMP_ON_COMMAND,
+        CARTESYKJ_CURRENT_ANALYSIS_REQUEST,
+        CARTESYKJ_CURRENT_ANALYSIS_REQUEST,
+    ]
     assert analyzer._consecutive_failures == 1
     analyzer.stop_acquisition()
 
