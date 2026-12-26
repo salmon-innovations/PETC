@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import { motion, AnimatePresence } from "framer-motion";
@@ -670,8 +670,8 @@ function OwnerStep({ owner, onChange, onBack, onNext }: {
       .catch(() => setAddressDirectoryError(true));
   };
   const valid = owner.ownerType === "ORGANIZATION"
-    ? owner.organization && owner.address && owner.province && owner.city && owner.barangay
-    : owner.lastName && owner.firstName && owner.address && owner.province && owner.city && owner.barangay;
+    ? owner.organization && owner.address && owner.province && owner.city
+    : owner.lastName && owner.firstName && owner.address && owner.province && owner.city;
 
   return (
     <section className="bg-white rounded-3xl border border-slate-200/90 shadow-sm p-7 space-y-6">
@@ -690,23 +690,12 @@ function OwnerStep({ owner, onChange, onBack, onNext }: {
         <TextField label="House / Block / Lot No." value={owner.houseNumber} onChange={(value) => updateAddress({ houseNumber: value.toUpperCase() })} />
         <TextField label="Street Name" value={owner.streetName} onChange={(value) => updateAddress({ streetName: value.toUpperCase() })} />
         <TextField label="Village / Subdivision" value={owner.village} onChange={(value) => updateAddress({ village: value.toUpperCase() })} />
-        {addressDirectoryError ? (
-          <TextField label="Province" value={owner.province} onChange={(province) => updateAddress({ province: province.toUpperCase() })} />
-        ) : (
-          <SelectField label="Province" value={owner.province} options={provinces.map((item) => displayAddressName(item.name))} onChange={selectProvince} />
-        )}
-        {addressDirectoryError ? (
-          <TextField label="City / Municipality" value={owner.city} onChange={(city) => updateAddress({ city: city.toUpperCase() })} />
-        ) : (
-          <SelectField label="City / Municipality" value={owner.city} options={cities.map((item) => displayAddressName(item.name))} onChange={selectCity} />
-        )}
-        {addressDirectoryError ? (
-          <TextField label="Barangay" value={owner.barangay} onChange={(barangay) => updateAddress({ barangay: barangay.toUpperCase() })} />
-        ) : (
-          <SelectField label="Barangay" value={owner.barangay} options={barangays.map((item) => displayAddressName(item.name))} onChange={(barangay) => updateAddress({ barangay: displayAddressName(barangay) })} />
-        )}
+        <AddressSuggestionField label="Province" value={owner.province} options={provinces.map((item) => displayAddressName(item.name))} onChange={(province) => updateAddress({ province: province.toUpperCase() })} onOptionSelected={selectProvince} />
+        <AddressSuggestionField label="City / Municipality" value={owner.city} options={cities.map((item) => displayAddressName(item.name))} onChange={(city) => updateAddress({ city: city.toUpperCase() })} onOptionSelected={selectCity} />
+        <AddressSuggestionField label="Barangay (optional)" value={owner.barangay} options={barangays.map((item) => displayAddressName(item.name))} placeholder="Leave blank if not shown on the OR/CR" onChange={(barangay) => updateAddress({ barangay: barangay.toUpperCase() })} />
       </div>
       {addressDirectoryError && <p className="text-xs font-medium text-amber-700">The Philippine address directory is unavailable. Enter the owner address manually.</p>}
+      {!addressDirectoryError && <p className="text-xs font-medium text-slate-600">Type to search the Philippine address directory, then choose a suggestion when available. Barangay may be left blank when it is not on the OR/CR.</p>}
       <FooterNav nextDisabled={!valid} onBack={onBack} onNext={onNext} />
     </section>
   );
@@ -1200,6 +1189,38 @@ function SelectField({ label, value, options, badge, onChange }: {
         <option value="">Select...</option>
         {options.map((option) => <option key={option} value={option}>{option}</option>)}
       </select>
+    </label>
+  );
+}
+
+function AddressSuggestionField({ label, value, options, placeholder, onChange, onOptionSelected }: {
+  label: string;
+  value: string;
+  options: string[];
+  placeholder?: string;
+  onChange: (value: string) => void;
+  onOptionSelected?: (value: string) => void;
+}) {
+  const listId = useId();
+  const selectMatchingOption = (value: string) => {
+    const normalized = displayAddressName(value);
+    onChange(normalized);
+    if (options.includes(normalized)) onOptionSelected?.(normalized);
+  };
+  return (
+    <label className="block space-y-1.5">
+      <span className="text-sm font-bold text-slate-700">{label}</span>
+      <input
+        type="text"
+        list={listId}
+        value={value}
+        placeholder={placeholder ?? "Type to search..."}
+        onChange={(event) => selectMatchingOption(event.target.value)}
+        className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-base text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[46px] shadow-xs"
+      />
+      <datalist id={listId}>
+        {options.map((option) => <option key={option} value={option} />)}
+      </datalist>
     </label>
   );
 }

@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useAuthStore } from "./store/authStore";
 import AppShell from "./components/AppShell";
 import LoginPage from "./pages/auth/LoginPage";
+import HardwareRecoveryPage from "./pages/auth/HardwareRecoveryPage";
 import RunTestPage from "./pages/test/RunTestPage";
 import LtmsUploadPage from "./pages/upload/LtmsUploadPage";
 import HistoryPage from "./pages/history/HistoryPage";
@@ -54,6 +55,7 @@ export default function App() {
       <HashRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/hardware-recovery" element={<HardwareRecoveryPage />} />
           <Route path="/commissioning" element={<CommissioningPage />} />
           <Route
             element={<RequireAuth><AppShell /></RequireAuth>}

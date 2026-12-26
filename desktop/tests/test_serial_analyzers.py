@@ -428,6 +428,35 @@ def test_cartesykj_saves_zero_rpm_live_frame_when_stopped(monkeypatch):
     assert stops == [True]
 
 
+def test_cartesykj_stop_snapshot_preserves_latest_valid_lambda_after_probe_removal(monkeypatch):
+    analyzer = CartesykjGasAnalyzer(port="STUB", serial_no="MQ550-TEST-001")
+    token = "lambda-snapshot-token"
+    analyzer._pending[token] = threading.Event()
+    analyzer._active_token = token
+    analyzer.start_command()
+    monkeypatch.setattr(analyzer, "_schedule_next_transaction", lambda *args: None)
+    monkeypatch.setattr(analyzer, "stop_acquisition", lambda: None)
+
+    valid_values = (252, 14, 618, 2, 0, 1800, 98)
+    valid_frame = b"\x06" + b"".join(value.to_bytes(2, "big") for value in valid_values)
+    valid_frame += cartesykj_checksum(valid_values).to_bytes(2, "big")
+    valid = analyzer.parse_frame(valid_frame)
+    assert valid is not None
+    analyzer._deliver(valid)
+
+    removed_probe_values = (252, 14, 618, 2, 0, 1800, 0)
+    removed_probe_frame = b"\x06" + b"".join(value.to_bytes(2, "big") for value in removed_probe_values)
+    removed_probe_frame += cartesykj_checksum(removed_probe_values).to_bytes(2, "big")
+    removed_probe = analyzer.parse_frame(removed_probe_frame)
+    assert removed_probe is not None
+    analyzer._deliver(removed_probe)
+
+    # Live values continue to show what the analyzer currently reports. Only
+    # Stop Machine's saved snapshot restores the last valid session lambda.
+    assert analyzer.live_result(token).reading.lambda_value == 0
+    assert analyzer.read_result(token).reading.lambda_value == pytest.approx(0.98)
+
+
 def test_cartesykj_live_delivery_keeps_the_com_connection_open(monkeypatch):
     analyzer = CartesykjGasAnalyzer(port="STUB")
     token = "live-token"

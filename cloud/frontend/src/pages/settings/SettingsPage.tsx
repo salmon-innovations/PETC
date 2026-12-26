@@ -42,12 +42,12 @@ type SectionId = (typeof SECTIONS)[number]["id"];
 
 function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
-    <div className="flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-5 py-4 border-b border-slate-100 last:border-0">
-      <div className="sm:w-64 shrink-0">
-        <p className="text-sm font-bold text-slate-800">{label}</p>
+    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-6 py-4 border-b border-slate-100 last:border-0">
+      <div className="sm:max-w-sm">
+        <p className="text-[13px] font-medium text-slate-900">{label}</p>
         {hint && <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">{hint}</p>}
       </div>
-      <div className="flex-1 min-w-0 flex flex-wrap items-center gap-2">{children}</div>
+      <div className="flex flex-wrap items-center gap-2 sm:justify-end shrink-0">{children}</div>
     </div>
   );
 }
@@ -123,90 +123,103 @@ function BillingAndRetries({ section }: { section: "billing" | "retries" }) {
     <input
       value={form[key] ?? ""}
       onChange={(e) => setForm({ ...form, [key]: e.target.value })}
-      className="w-full sm:w-48 rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2 text-sm font-bold text-slate-900 focus:bg-white focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+      className="w-full sm:w-44 h-9 rounded-lg border border-slate-200 bg-[#FBFBFA] px-3 text-sm font-mono text-slate-900 focus:bg-white focus:border-[#0F766E] outline-none"
       {...props}
     />
   );
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200/90 shadow-card p-5 sm:p-6">
-      {section === "billing" ? (
-        <>
-          <Row label="Default charge per accepted CEC" hint="Used for new centers. Edit an existing center from its wallet page.">
-            {input("charge", { inputMode: "decimal" })}
-            <span className="text-xs font-semibold text-slate-500">
-              {data && formatCentavos(data["wallet.charge_per_upload_centavos"])} currently
+    <div className="bg-white rounded-xl border border-slate-200/90 shadow-card overflow-hidden">
+      <div className="px-6 py-4 border-b border-slate-100">
+        <h3 className="text-sm font-semibold text-slate-900">
+          {section === "billing" ? "Billing Defaults" : "Retry Policy"}
+        </h3>
+        <p className="text-xs text-slate-500 mt-0.5">
+          {section === "billing"
+            ? "Default pricing and prepaid wallet guardrails applied to newly registered centers."
+            : "Transport retry attempts and backoff schedule for LTMS submission workers."}
+        </p>
+      </div>
+
+      <div className="px-6 py-1">
+        {section === "billing" ? (
+          <>
+            <Row
+              label="Default charge per accepted CEC"
+              hint="Used for new centers. Edit an existing center from its wallet tab."
+            >
+              {input("charge", { inputMode: "decimal" })}
+              <span className="text-xs text-slate-400 num-display">
+                {data && formatCentavos(data["wallet.charge_per_upload_centavos"])}
+              </span>
+            </Row>
+            <Row
+              label="Low balance warning threshold"
+              hint="Default alert threshold for newly provisioned prepaid centers."
+            >
+              {input("lowBalance", { inputMode: "decimal" })}
+            </Row>
+            <Row
+              label="Prepaid debt floor"
+              hint="Grace release stops below this balance (enter as a negative peso amount)."
+            >
+              {input("debtFloor", { inputMode: "decimal" })}
+            </Row>
+            <Row
+              label="Grace release window"
+              hint="Minutes a held submission waits before being filed to preserve DO 2023-008 compliance."
+            >
+              {input("grace", { inputMode: "numeric" })}
+              <span className="text-xs text-slate-500">minutes</span>
+            </Row>
+          </>
+        ) : (
+          <>
+            <Row
+              label="Max retry attempts"
+              hint="Transport failures retried this many times before a submission is marked DEAD."
+            >
+              {input("maxAttempts", { inputMode: "numeric" })}
+            </Row>
+            <Row
+              label="Backoff ladder (seconds)"
+              hint="Comma-separated delay intervals between retries. The last value repeats."
+            >
+              <input
+                value={form.backoff ?? ""}
+                onChange={(e) => setForm({ ...form, backoff: e.target.value })}
+                className="w-full sm:w-64 h-9 rounded-lg border border-slate-200 bg-[#FBFBFA] px-3 text-sm font-mono text-slate-900 focus:bg-white focus:border-[#0F766E] outline-none"
+              />
+            </Row>
+          </>
+        )}
+      </div>
+
+      <div className="px-6 py-3.5 bg-[#F9FAFB] border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+        <div className="text-xs">
+          {error && (
+            <span className="text-red-600 font-medium inline-flex items-center gap-1.5">
+              <WarningCircle size={15} weight="fill" />
+              <span>{error}</span>
             </span>
-          </Row>
-          <Row label="Default low balance warning" hint="Used for new centers. Each center can override it from its wallet page.">
-            {input("lowBalance", { inputMode: "decimal" })}
-          </Row>
-          <Row
-            label="Debt floor"
-            hint="Grace release STOPS below this. Held filings stay stranded from LTMS until paid — enter as a negative amount."
-          >
-            {input("debtFloor", { inputMode: "decimal" })}
-          </Row>
-          <Row
-            label="Grace release window"
-            hint="Minutes a held submission waits before being filed anyway, so billing cannot cause a DO 2023-008 breach."
-          >
-            {input("grace", { inputMode: "numeric" })}
-            <span className="text-xs font-semibold text-slate-500">minutes</span>
-          </Row>
-          <div className="pt-4">
-            <motion.button
-              whileHover={{ scale: 1.01 }}
-              whileTap={{ scale: 0.98 }}
-              type="button"
-              onClick={saveBilling}
-              disabled={save.isPending}
-              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-5 py-2.5 text-white text-sm font-extrabold shadow-sm disabled:opacity-50 transition-all cursor-pointer"
-            >
-              <FloppyDisk size={17} weight="bold" />
-              <span>Save billing settings</span>
-            </motion.button>
-          </div>
-        </>
-      ) : (
-        <>
-          <Row label="Max attempts" hint="Transport failures retried this many times before a submission is marked DEAD.">
-            {input("maxAttempts", { inputMode: "numeric" })}
-          </Row>
-          <Row label="Backoff ladder" hint="Seconds between retries, comma-separated. The last value repeats.">
-            <input
-              value={form.backoff ?? ""}
-              onChange={(e) => setForm({ ...form, backoff: e.target.value })}
-              className="w-full max-w-md rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2 text-sm font-mono font-bold text-slate-900 focus:bg-white focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-            />
-          </Row>
-          <div className="pt-4">
-            <motion.button
-              whileHover={{ scale: 1.01 }}
-              whileTap={{ scale: 0.98 }}
-              type="button"
-              onClick={saveRetries}
-              disabled={save.isPending}
-              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-5 py-2.5 text-white text-sm font-extrabold shadow-sm disabled:opacity-50 transition-all cursor-pointer"
-            >
-              <FloppyDisk size={17} weight="bold" />
-              <span>Save retry policy</span>
-            </motion.button>
-          </div>
-        </>
-      )}
-      {error && (
-        <p className="mt-3 text-xs font-bold text-red-600 flex items-center gap-1.5">
-          <WarningCircle size={16} weight="fill" />
-          <span>{error}</span>
-        </p>
-      )}
-      {saved && (
-        <p className="mt-3 text-xs font-bold text-emerald-700 flex items-center gap-1.5">
-          <CheckCircle size={16} weight="fill" />
-          <span>Settings saved successfully.</span>
-        </p>
-      )}
+          )}
+          {saved && !error && (
+            <span className="text-emerald-700 font-medium inline-flex items-center gap-1.5">
+              <CheckCircle size={15} weight="fill" />
+              <span>Settings saved successfully.</span>
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={section === "billing" ? saveBilling : saveRetries}
+          disabled={save.isPending}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] active:scale-[0.98] disabled:opacity-50 px-4 py-2 text-xs font-medium text-white shadow-sm transition-all cursor-pointer"
+        >
+          <FloppyDisk size={15} />
+          <span>{save.isPending ? "Saving…" : "Save Changes"}</span>
+        </button>
+      </div>
     </div>
   );
 }
@@ -234,7 +247,7 @@ function RetestLockReleases() {
       tenantId, laneId, plateNumber, reason,
     }).then((r) => r.data),
     onSuccess: (release) => {
-      setMessage(`Release issued for ${release.plateNumber}. It is valid for 15 minutes and is consumed once by the selected lane.`);
+      setMessage(`Release issued for ${release.plateNumber}. Valid for 15 minutes and consumed once by the selected lane.`);
       setPlateNumber("");
       setReason("");
     },
@@ -244,37 +257,55 @@ function RetestLockReleases() {
   const canIssue = Boolean(tenantId && laneId && plateNumber.trim().length >= 3 && reason.trim().length >= 8);
 
   return (
-    <section className="bg-white rounded-2xl border border-slate-200/90 shadow-card p-5 sm:p-6 space-y-5">
-      <div>
-        <h2 className="text-lg font-black text-slate-900 tracking-tight">Release a failed-test retest lock</h2>
-        <p className="mt-1 text-sm text-slate-600 leading-relaxed">
-          Use only after reviewing the saved analyzer readings against the correct vehicle type and year-model threshold. This creates a lane-specific, one-time release; it expires in 15 minutes.
+    <section className="bg-white rounded-xl border border-slate-200/90 shadow-card overflow-hidden">
+      <div className="px-6 py-4 border-b border-slate-100">
+        <h3 className="text-sm font-semibold text-slate-900">Release a Failed-Test Retest Lock</h3>
+        <p className="mt-0.5 text-xs text-slate-500 leading-relaxed">
+          Issue a lane-specific, one-time release (valid 15 minutes) only after verifying analyzer readings against the correct threshold.
         </p>
       </div>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <label className="text-sm font-bold text-slate-700">Center
-          <select value={tenantId} onChange={(e) => selectCenter(e.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold">
+      <div className="p-6 grid gap-4 sm:grid-cols-2">
+        <label className="text-xs font-medium text-slate-600">
+          Center
+          <select value={tenantId} onChange={(e) => selectCenter(e.target.value)} className="mt-1.5 w-full h-9 rounded-lg border border-slate-200 bg-[#FBFBFA] px-3 text-xs font-medium text-slate-800 focus:bg-white focus:border-[#0F766E] outline-none">
             <option value="">Select center</option>
             {centers.map((center) => <option key={center.id} value={center.id}>{center.name}</option>)}
           </select>
         </label>
-        <label className="text-sm font-bold text-slate-700">Lane
-          <select value={laneId} disabled={!tenantId} onChange={(e) => setLaneId(e.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-semibold disabled:bg-slate-100">
+        <label className="text-xs font-medium text-slate-600">
+          Lane
+          <select value={laneId} disabled={!tenantId} onChange={(e) => setLaneId(e.target.value)} className="mt-1.5 w-full h-9 rounded-lg border border-slate-200 bg-[#FBFBFA] px-3 text-xs font-medium text-slate-800 disabled:bg-slate-100 focus:bg-white focus:border-[#0F766E] outline-none">
             <option value="">Select lane</option>
             {lanes.filter((lane) => lane.active).map((lane) => <option key={lane.id} value={lane.id}>Lane {lane.laneNumber}</option>)}
           </select>
         </label>
-        <label className="text-sm font-bold text-slate-700">Plate number
-          <input value={plateNumber} onChange={(e) => setPlateNumber(e.target.value.toUpperCase())} placeholder="e.g. W2410Z" className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-bold uppercase" />
+        <label className="text-xs font-medium text-slate-600">
+          Plate Number
+          <input value={plateNumber} onChange={(e) => setPlateNumber(e.target.value.toUpperCase())} placeholder="e.g. W2410Z" className="mt-1.5 w-full h-9 rounded-lg border border-slate-200 bg-[#FBFBFA] px-3 text-xs font-mono font-medium uppercase focus:bg-white focus:border-[#0F766E] outline-none" />
         </label>
-        <label className="text-sm font-bold text-slate-700">Correction reason
-          <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Incorrect four-wheel threshold used" className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm" />
+        <label className="text-xs font-medium text-slate-600">
+          Correction Reason
+          <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Incorrect four-wheel threshold used" className="mt-1.5 w-full h-9 rounded-lg border border-slate-200 bg-[#FBFBFA] px-3 text-xs focus:bg-white focus:border-[#0F766E] outline-none" />
         </label>
       </div>
-      <button type="button" disabled={!canIssue || issue.isPending} onClick={() => issue.mutate()} className="inline-flex items-center gap-2 rounded-xl bg-amber-600 hover:bg-amber-500 px-5 py-2.5 text-sm font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-50">
-        <LockKey size={17} weight="bold" /> Issue one-time lock release
-      </button>
-      {message && <p className={clsx("text-sm font-semibold", issue.isError ? "text-red-600" : "text-emerald-700")}>{message}</p>}
+      <div className="px-6 py-3.5 bg-[#F9FAFB] border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+        <div className="text-xs">
+          {message && (
+            <span className={clsx("font-medium", issue.isError ? "text-red-600" : "text-emerald-700")}>
+              {message}
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          disabled={!canIssue || issue.isPending}
+          onClick={() => issue.mutate()}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed px-4 py-2 text-xs font-medium text-white shadow-sm transition-all cursor-pointer"
+        >
+          <LockKey size={15} />
+          <span>Issue One-Time Release</span>
+        </button>
+      </div>
     </section>
   );
 }
@@ -283,17 +314,19 @@ export default function SettingsPage() {
   const [section, setSection] = useState<SectionId>("billing");
 
   return (
-    <div className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
+    <div className="max-w-7xl mx-auto px-5 sm:px-8 py-7 space-y-6">
       <div>
-        <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">Platform Settings</h1>
-        <p className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">
-          Configure global billing rules, retry policies, centers, keys, and operator access
+        <h1 className="text-[26px] font-semibold text-[#111827] tracking-tight leading-tight">
+          Platform Settings
+        </h1>
+        <p className="text-sm text-[#6B7280] mt-1">
+          Configure global billing defaults, retry policies, roles, and system parameters
         </p>
       </div>
 
-      <div className="flex flex-col md:flex-row gap-6">
-        {/* Responsive Nav: Horizontal Scroll on Mobile, Vertical Sidebar on Desktop */}
-        <nav className="flex md:flex-col gap-1.5 overflow-x-auto pb-1 md:pb-0 md:w-56 shrink-0">
+      <div className="flex flex-col md:flex-row gap-6 items-start">
+        {/* Clean Left Inner Vertical Navigation */}
+        <nav className="flex md:flex-col gap-1 overflow-x-auto pb-1 md:pb-0 w-full md:w-52 shrink-0">
           {SECTIONS.map(({ id, label, Icon }) => {
             const active = section === id;
             return (
@@ -302,16 +335,26 @@ export default function SettingsPage() {
                 type="button"
                 onClick={() => setSection(id)}
                 className={clsx(
-                  "flex items-center gap-2.5 whitespace-nowrap text-left px-3.5 py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer border",
+                  "relative flex items-center gap-2.5 whitespace-nowrap text-left px-3 py-2 rounded-lg text-[13px] font-medium transition-colors cursor-pointer",
                   active
-                    ? "bg-emerald-50 text-emerald-800 border-emerald-200/90 shadow-xs"
-                    : "bg-white/60 text-slate-600 border-transparent hover:bg-white hover:border-slate-200 hover:text-slate-900"
+                    ? "text-[#0F766E] font-semibold"
+                    : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900"
                 )}
               >
+                {active && (
+                  <motion.span
+                    layoutId="settings-section-indicator"
+                    className="absolute inset-0 rounded-lg bg-white border border-slate-200/90 shadow-card -z-10"
+                    transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                  />
+                )}
+                {active && (
+                  <span className="hidden md:block absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-[#0F766E]" />
+                )}
                 <Icon
-                  size={17}
-                  weight={active ? "fill" : "bold"}
-                  className={active ? "text-emerald-600" : "text-slate-400"}
+                  size={16}
+                  weight={active ? "fill" : "regular"}
+                  className={active ? "text-[#0F766E]" : "text-slate-400"}
                 />
                 <span>{label}</span>
               </button>
@@ -319,28 +362,26 @@ export default function SettingsPage() {
           })}
         </nav>
 
-        <div className="flex-1 min-w-0">
+        <div className="flex-1 min-w-0 w-full">
           {(section === "billing" || section === "retries") && <BillingAndRetries section={section} />}
           {section === "centers" && <div className="-m-4 sm:-m-6 lg:-m-8"><CentersPage /></div>}
           {section === "users" && <CenterUsersPage />}
           {section === "retest-locks" && <RetestLockReleases />}
           {section === "it" && (
-            <section className="bg-white rounded-2xl border border-slate-200/90 shadow-card p-6 space-y-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600">
-                  <Cpu size={18} weight="fill" />
-                </div>
-                <h2 className="text-base font-black text-slate-900">LTMS Configuration</h2>
+            <section className="bg-white rounded-xl border border-slate-200/90 shadow-card p-6 space-y-3">
+              <div className="flex items-center gap-2">
+                <Cpu size={18} className="text-[#0F766E]" />
+                <h3 className="text-sm font-semibold text-slate-900">LTMS Configuration</h3>
               </div>
-              <p className="text-sm text-slate-600 leading-relaxed">
+              <p className="text-xs text-slate-600 leading-relaxed max-w-2xl">
                 Shared endpoints and upload controls are set in deployment configuration. Per-center LTMS credentials and lane commissioning keys are managed directly on each center's page.
               </p>
               <Link
                 to="/centers"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-4 py-2 text-xs font-extrabold text-emerald-800 transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E]/[0.08] hover:bg-[#0F766E]/[0.14] border border-[#0F766E]/20 px-3.5 py-2 text-xs font-medium text-[#0F766E] transition-colors"
               >
-                <span>Manage center LTMS credentials</span>
-                <ArrowRight size={14} weight="bold" />
+                <span>Manage Center LTMS Credentials</span>
+                <ArrowRight size={13} />
               </Link>
             </section>
           )}

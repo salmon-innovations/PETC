@@ -54,7 +54,7 @@ def run() -> None:
     from .db.session import init_db
     from .cloud_sync.pusher import CloudSyncPusher
     from .api.server import init as init_api, run as run_api
-    from .runtime import ProductionConfigError, is_production, validate_desktop_startup_config
+    from .runtime import ProductionConfigError, validate_desktop_startup_config
     from .config import ConfigError, load_config
     from .cloud_client import configure_identity
 
@@ -128,9 +128,9 @@ def run() -> None:
     try:
         analyzer.connect()
     except Exception as exc:
-        if is_production():
-            logger.exception("Analyzer connect failed in production")
-            raise
+        # Keep the diagnostic API available when a USB/serial adapter has
+        # been unplugged or reassigned by Windows. /test/start remains
+        # fail-closed until the configured analyzer reconnects.
         logger.warning(
             "Analyzer connect failed at boot (%s) — sidecar starting anyway; "
             "operator can switch type or port from Settings.",
@@ -139,9 +139,8 @@ def run() -> None:
     try:
         camera.open()
     except Exception as exc:
-        if is_production():
-            logger.exception("Camera open failed in production")
-            raise
+        # Use the same recovery path as the analyzer: Settings must remain
+        # available to repair a missing or reassigned camera device.
         logger.warning(
             "Camera open failed at boot (%s) — sidecar starting anyway; "
             "operator can switch device from Settings.",

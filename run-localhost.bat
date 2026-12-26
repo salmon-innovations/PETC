@@ -124,7 +124,12 @@ goto action_done
 
 :run_portal_backend
 cd /d "%CLOUD%"
-if not defined DB_URL set "DB_URL=jdbc:postgresql://localhost:5432/petc"
+if not defined DB_URL (
+  set "DB_URL=jdbc:postgresql://localhost:5432/petc"
+  for /f "delims=" %%D in ('powershell -NoProfile -Command "[System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), 'petc-local-migrations-' + [guid]::NewGuid().ToString())"') do set "PETC_LOCAL_MIGRATIONS=%%D"
+  call :prepare_local_migrations
+  if errorlevel 1 exit /b 1
+)
 if not defined DB_USER set "DB_USER=petc"
 if not defined DB_PASS set "DB_PASS=petc"
 if not defined S3_ENDPOINT set "S3_ENDPOINT=http://localhost:9000"
@@ -136,6 +141,12 @@ if not defined JWT_SECRET set "JWT_SECRET=dev-secret-must-be-at-least-32-chars!"
 echo Starting Spring Boot Cloud Backend on http://localhost:8080 ...
 call gradlew.bat bootRun
 exit /b %ERRORLEVEL%
+
+:prepare_local_migrations
+powershell -NoProfile -ExecutionPolicy Bypass -File "%CLOUD%\local-migrations.ps1" -Destination "%PETC_LOCAL_MIGRATIONS%"
+if errorlevel 1 exit /b 1
+set "SPRING_FLYWAY_LOCATIONS=filesystem:%PETC_LOCAL_MIGRATIONS%"
+exit /b 0
 
 :run_portal_frontend
 cd /d "%PORTAL%"

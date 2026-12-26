@@ -3153,7 +3153,8 @@ def _validate_submission_payload(payload: dict, test, readings: dict, photo_coun
     _require_nonblank(owner.get("address"), "owner.address")
     _require_nonblank(owner.get("province"), "owner.province")
     _require_nonblank(owner.get("city"), "owner.city")
-    _require_nonblank(owner.get("barangay"), "owner.barangay")
+    # Some otherwise valid OR/CR records do not include a barangay. Preserve
+    # a supplied barangay, but do not block the desktop workflow when absent.
     zip_code = str(owner.get("zipCode") or "").strip()
     if zip_code and not (len(zip_code) == 4 and zip_code.isdigit()):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "owner.zipCode must be a 4-digit ZIP code")

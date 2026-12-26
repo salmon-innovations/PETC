@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuthStore } from "../../store/authStore";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -24,6 +24,7 @@ import {
   Broadcast,
   CloudArrowUp,
   Pulse,
+  LockKeyOpen,
 } from "@phosphor-icons/react";
 import { triggerAlert } from "../../store/alertStore";
 import { sidecarClient } from "../../api/sidecarClient";
@@ -518,6 +519,13 @@ export default function LoginPage() {
                     )}
                   </motion.button>
                 </form>
+
+                <div className="mt-5 border-t border-slate-200 pt-4">
+                  <Link to="/hardware-recovery" className="inline-flex min-h-11 items-center gap-2 text-sm font-bold text-orange-800 underline decoration-orange-300 underline-offset-4 hover:text-orange-950 focus:outline-none focus:ring-4 focus:ring-orange-100">
+                    <LockKeyOpen size={20} weight="bold" aria-hidden="true" />
+                    Replaced this workstation? Recover hardware access
+                  </Link>
+                </div>
 
                 {/* Station Security Compliance Footer */}
                 <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm font-bold text-slate-500">

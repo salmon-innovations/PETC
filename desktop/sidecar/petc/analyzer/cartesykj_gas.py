@@ -18,7 +18,9 @@ one request.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 import logging
+import math
 import threading
 import time
 import uuid
@@ -115,6 +117,10 @@ class CartesykjGasAnalyzer(SerialAnalyzer):
         self._response_timer: threading.Timer | None = None
         self._next_transaction_timer: threading.Timer | None = None
         self._latest_live: dict[str, AnalyzerResult] = {}
+        # A disconnected probe can make the MQ-550 emit lambda=0 in its next
+        # frame. Keep the most recent valid in-test lambda solely for the
+        # stopped-result snapshot; live frames remain unmodified for operators.
+        self._last_valid_lambdas: dict[str, float] = {}
         self._terminal_errors: dict[str, str] = {}
         self._pump_started = False
         self._last_response_bytes = b""
@@ -129,6 +135,7 @@ class CartesykjGasAnalyzer(SerialAnalyzer):
             self._active_token = token
             self._consecutive_failures = 0
             self._terminal_errors.pop(token, None)
+            self._last_valid_lambdas.pop(token, None)
             self._pump_started = False
             self._last_response_bytes = b""
             self._start_transaction(token)
@@ -172,10 +179,15 @@ class CartesykjGasAnalyzer(SerialAnalyzer):
 
         LTO/LTMS confirmed that RPM is informational for this gas upload path.
         Keep the analyzer's actual RPM value, including zero, together with the
-        mandatory gas measurements. Stop Machine saves the final valid frame.
+        mandatory gas measurements. The stopped result retains the latest
+        non-zero lambda observed in this session if probe removal produces a
+        subsequent lambda=0 frame.
         """
         with self._lock:
             for token, event in self._pending.items():
+                lambda_value = result.reading.lambda_value
+                if math.isfinite(lambda_value) and lambda_value > 0:
+                    self._last_valid_lambdas[token] = lambda_value
                 self._latest_live[token] = result
                 self._results[token] = result
                 event.set()
@@ -199,6 +211,15 @@ class CartesykjGasAnalyzer(SerialAnalyzer):
             if result is not None:
                 self._pending.pop(session_token, None)
                 self._latest_live.pop(session_token, None)
+                last_valid_lambda = self._last_valid_lambdas.pop(session_token, None)
+                if (
+                    last_valid_lambda is not None
+                    and (not math.isfinite(result.reading.lambda_value) or result.reading.lambda_value <= 0)
+                ):
+                    result = replace(
+                        result,
+                        reading=replace(result.reading, lambda_value=last_valid_lambda),
+                    )
         if result is not None:
             self.stop_acquisition()
             return result
@@ -211,6 +232,7 @@ class CartesykjGasAnalyzer(SerialAnalyzer):
         super().abort_test(session_token)
         with self._lock:
             self._latest_live.pop(session_token, None)
+            self._last_valid_lambdas.pop(session_token, None)
             self._terminal_errors.pop(session_token, None)
         self.stop_acquisition()
 
@@ -391,6 +413,7 @@ class CartesykjGasAnalyzer(SerialAnalyzer):
                     self._pending.pop(token, None)
                     self._results.pop(token, None)
                     self._latest_live.pop(token, None)
+                    self._last_valid_lambdas.pop(token, None)
                 self._stop_polling()
                 return
             self._start_transaction(token, background=True)

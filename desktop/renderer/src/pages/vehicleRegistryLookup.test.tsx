@@ -151,13 +151,12 @@ it("accepts manually entered vehicle and owner details with lookup disabled", as
     fireEvent.change(input, { target: { value: "MANUAL" } });
   }
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  for (const field of [
-    "Last Name", "First Name", "Street Name", "Province", "City / Municipality", "Barangay",
-  ]) {
+  for (const field of ["Last Name", "First Name", "Street Name", "Province", "City / Municipality"]) {
     const input = await screen.findByLabelText(field);
     expect(input).toHaveValue("");
     fireEvent.change(input, { target: { value: "MANUAL" } });
   }
+  expect(screen.getByLabelText("Barangay (optional)")).toBeInTheDocument();
   expect(screen.queryByLabelText("ZIP Code")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
 });
@@ -220,7 +219,7 @@ it("uses uppercase address selectors, loads barangays, and fills Guiguinto ZIP",
   fireEvent.change(screen.getByLabelText("City / Municipality"), { target: { value: "GUIGUINTO" } });
   await waitFor(() => expect(getAddressBarangays).toHaveBeenCalledWith("031409000"));
   expect(screen.queryByLabelText("ZIP Code")).not.toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText("Barangay"), { target: { value: "TABE" } });
-  expect(screen.getByLabelText("Barangay")).toHaveValue("TABE");
+  fireEvent.change(screen.getByLabelText("Barangay (optional)"), { target: { value: "TABE" } });
+  expect(screen.getByLabelText("Barangay (optional)")).toHaveValue("TABE");
   expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
 });

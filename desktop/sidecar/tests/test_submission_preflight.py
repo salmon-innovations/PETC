@@ -51,7 +51,6 @@ def test_submission_preflight_accepts_complete_motorcycle_owner_data() -> None:
     [
         (("vehicle", "motorcycleConfiguration"), "", "vehicle.motorcycleConfiguration"),
         (("owner", "province"), "", "owner.province"),
-        (("owner", "barangay"), "", "owner.barangay"),
         (("owner", "zipCode"), "123", "owner.zipCode"),
     ],
 )
@@ -66,5 +65,12 @@ def test_submission_preflight_rejects_incomplete_motorcycle_or_owner_data(path, 
 def test_submission_preflight_accepts_owner_without_zip_code() -> None:
     payload = valid_submission_payload()
     payload["owner"]["zipCode"] = ""
+
+    _validate_submission_payload(payload, current_test(), gas_readings(), photo_count=1)
+
+
+def test_submission_preflight_accepts_owner_without_barangay_when_orcr_does_not_list_one() -> None:
+    payload = valid_submission_payload()
+    payload["owner"]["barangay"] = ""
 
     _validate_submission_payload(payload, current_test(), gas_readings(), photo_count=1)

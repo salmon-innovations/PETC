@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams, Link } from "react-router-dom";
 import clsx from "clsx";
@@ -129,6 +130,7 @@ export default function CenterDetailPage() {
   const [billingMode, setBillingMode] = useState<"PREPAID" | "POSTPAID">("PREPAID");
   const [paymentTermsDays, setPaymentTermsDays] = useState("7");
   const [billingError, setBillingError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<"wallet" | "lanes" | "billing" | "ltms">("wallet");
 
   const { data: centers = [] } = useQuery<CenterSummary[]>({
     queryKey: ["centers"],
@@ -258,331 +260,434 @@ export default function CenterDetailPage() {
     updateCharge.mutate(centavos);
   };
 
+  const activeLaneCount = lanes.filter((l) => l.active).length;
+  const totalUsedToday = lanes.reduce((sum, l) => sum + (l.today?.accepted ?? 0) + (l.today?.reserved ?? 0), 0);
+  const totalLimitToday = lanes.reduce((sum, l) => sum + (l.today?.limit ?? l.dailyUploadLimit ?? 0), 0);
+  const quotaPct = totalLimitToday > 0 ? Math.min(100, Math.round((totalUsedToday / totalLimitToday) * 100)) : 0;
+
+  const TABS = [
+    { id: "wallet", label: "Overview & Wallet" },
+    { id: "lanes", label: `Lanes & Keys (${lanes.length})` },
+    { id: "billing", label: "Billing & Invoices" },
+    { id: "ltms", label: "LTMS & Contact" },
+  ] as const;
+
   return (
-    <div className="max-w-5xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-sm font-bold">
-          <Link to="/centers" className="inline-flex items-center gap-1 text-emerald-700 hover:text-emerald-800">
-            <ArrowLeft size={15} weight="bold" />
-            <span>Centers</span>
+    <div className="max-w-7xl mx-auto px-5 sm:px-8 py-7 space-y-6">
+      {/* Header & Breadcrumb */}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
+          <Link to="/centers" className="inline-flex items-center gap-1 text-[#6B7280] hover:text-[#0F766E] transition-colors">
+            <ArrowLeft size={14} />
+            <span>Centers &amp; Lanes</span>
           </Link>
-          <span className="text-slate-400">/</span>
-          <span className="text-slate-900 font-black">
-            {currentCenter?.name ?? "Center Management"}
-          </span>
-          {currentCenter?.slug && (
-            <span className="font-mono text-xs font-bold text-slate-500 bg-white border border-slate-200 px-2 py-0.5 rounded-lg">
-              {currentCenter.slug}
-            </span>
-          )}
+          <span className="text-slate-300">/</span>
+          <span className="text-[#111827] font-medium">{currentCenter?.name ?? "Center"}</span>
         </div>
-      </div>
 
-      {/* Billing Contact & LTMS Setup (Matched with main branch) */}
-      <CenterOnboardingPanel tenantId={tenantId} />
-
-      {/* Billing plan */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-card p-5 space-y-4">
-        <div className="flex items-start gap-3">
-          <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600 flex-shrink-0">
-            <CreditCard size={18} weight="fill" />
-          </div>
-          <div>
-            <h2 className="font-black text-sm text-slate-800">Billing plan</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Prepaid uses the wallet and QR reloads. Postpaid accrues accepted CECs into semi-monthly statements.
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-end gap-3">
-          <label className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
-            Plan
-            <select
-              value={billingMode}
-              onChange={(e) => setBillingMode(e.target.value as "PREPAID" | "POSTPAID")}
-              className="block mt-1 border border-slate-300 bg-slate-50/70 rounded-xl px-3.5 py-2 text-sm font-bold text-slate-800 focus:bg-white focus:border-emerald-500 focus:outline-none"
-            >
-              <option value="PREPAID">Prepaid</option>
-              <option value="POSTPAID">Postpaid</option>
-            </select>
-          </label>
-          <label className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
-            Payment terms (days)
-            <input
-              value={paymentTermsDays}
-              onChange={(e) => setPaymentTermsDays(e.target.value)}
-              type="number"
-              min="0"
-              max="365"
-              className="block mt-1 border border-slate-300 bg-slate-50/70 rounded-xl px-3.5 py-2 text-sm font-bold text-slate-900 w-32 focus:bg-white focus:border-emerald-500 focus:outline-none"
-            />
-          </label>
-          <button
-            type="button"
-            onClick={() => updateBilling.mutate()}
-            disabled={updateBilling.isPending || !profile}
-            className="rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-5 py-2.5 text-white text-sm font-extrabold shadow-sm disabled:opacity-50 transition-all cursor-pointer"
-          >
-            {updateBilling.isPending ? "Saving…" : "Save plan"}
-          </button>
-        </div>
-        {billingError && <p className="text-xs font-bold text-red-600">{billingError}</p>}
-      </div>
-
-      {/* Lanes, Commissioning Files & Hardware Unlock Keys */}
-      <LaneManagement
-        tenantId={tenantId}
-        centerSlug={currentCenter?.slug ?? tenantId}
-        lanes={lanes}
-        loading={lanesLoading}
-        error={lanesError}
-      />
-
-      {/* Balance */}
-      <div id="wallet" className="bg-white rounded-2xl border border-slate-200/90 shadow-card p-5 sm:p-6">
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-xs font-extrabold text-slate-500 uppercase tracking-wider">
-            {profile?.mode === "POSTPAID" ? "Legacy prepaid balance" : "Wallet Balance"}
-          </p>
-          <div className="w-9 h-9 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600">
-            <Wallet size={18} weight="fill" />
-          </div>
-        </div>
-        <p
-          className={clsx(
-            "mt-2 text-3xl sm:text-4xl font-black font-mono num-display tracking-tight",
-            wallet?.negative ? "text-red-600" : wallet?.low ? "text-amber-600" : "text-slate-900"
-          )}
-        >
-          {wallet ? formatCentavos(wallet.balanceCentavos) : "…"}
-        </p>
-        {wallet && (
-          <p className="mt-2 text-xs font-semibold text-slate-500">
-            {formatCentavos(wallet.chargePerUploadCentavos)} per accepted CEC
-            {wallet.chargeOverrideCentavos === null ? " · platform default" : " · center override"}
-            {wallet.blockedCount > 0 && (
-              <span className="ml-2 inline-flex rounded-md bg-amber-50 border border-amber-200 px-2 py-0.5 text-amber-800 font-bold">
-                {wallet.blockedCount} submission{wallet.blockedCount > 1 ? "s" : ""} held
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-[26px] font-semibold text-[#111827] tracking-tight leading-tight">
+              {currentCenter?.name ?? "Center Management"}
+            </h1>
+            {currentCenter?.slug && (
+              <span className="font-mono text-xs text-[#6B7280] bg-white border border-[#E6E8E7] px-2.5 py-0.5 rounded-lg">
+                {currentCenter.slug}
               </span>
             )}
-          </p>
-        )}
-        {wallet && !wallet.balanceMatches && (
-          <p className="mt-3 text-xs font-bold text-red-700 bg-red-50 border border-red-200 rounded-xl p-3">
-            Ledger disagrees with the cached balance ({formatCentavos(wallet.derivedBalanceCentavos)} derived). This is a bug — the ledger is authoritative.
-          </p>
-        )}
-      </div>
-
-      {/* Per-center commercial rate */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-card p-5 space-y-4">
-        <div>
-          <h2 className="font-black text-sm text-slate-800">CEC upload price</h2>
-          <p className="mt-1 text-xs text-slate-500 leading-relaxed">
-            The platform default is {wallet ? formatCentavos(wallet.defaultChargePerUploadCentavos) : "…"} per accepted CEC. A center override applies only to submissions received after it is saved; queued submissions keep their quoted price.
-          </p>
-        </div>
-        <label className="inline-flex items-center gap-2 text-sm font-bold text-slate-700 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={useDefaultCharge}
-            onChange={(event) => {
-              setUseDefaultCharge(event.target.checked);
-              setChargeError(null);
-            }}
-            className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-          />
-          Use platform default
-        </label>
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="w-full sm:w-52">
-            <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-1">
-              Center price per CEC (₱)
-            </label>
-            <input
-              value={chargeAmount}
-              onChange={(event) => setChargeAmount(event.target.value)}
-              disabled={useDefaultCharge}
-              placeholder={wallet ? String(wallet.defaultChargePerUploadCentavos / 100) : "80.00"}
-              inputMode="decimal"
-              className="w-full rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2 text-sm font-bold text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 focus:bg-white focus:border-emerald-500 focus:outline-none"
-            />
+            {profile && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E8F7F0] px-2.5 py-1 text-[12px] font-medium text-[#0F766E]">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#10B981]" />
+                {profile.mode === "POSTPAID" ? "Postpaid" : "Prepaid"}
+              </span>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={saveCharge}
-            disabled={updateCharge.isPending || !wallet}
-            className="rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-5 py-2.5 text-white text-sm font-extrabold shadow-sm disabled:opacity-50 transition-all cursor-pointer"
-          >
-            {updateCharge.isPending ? "Saving…" : "Save CEC price"}
-          </button>
         </div>
-        {chargeError && <p className="text-xs font-bold text-red-600">{chargeError}</p>}
       </div>
 
-      {/* Top-up */}
-      {profile?.mode !== "POSTPAID" && (
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-card p-5 space-y-4">
-          <div>
-            <h2 className="font-black text-sm text-slate-800">Record a top-up</h2>
-            <p className="mt-1 text-xs text-slate-500 leading-relaxed">
-              Credits are immutable ledger entries recording you as the actor. Held submissions are released automatically, oldest first, as far as the new balance covers them.
+      {/* 3-Card Top Summary Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-white rounded-xl border border-slate-200/90 p-5 shadow-card">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium text-slate-500">
+              {profile?.mode === "POSTPAID" ? "Legacy Prepaid Balance" : "Wallet Balance"}
             </p>
+            <Wallet size={16} className="text-[#0F766E]" />
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-            <div className="sm:col-span-4">
-              <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-1">
-                Amount (₱)
-              </label>
-              <input
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                placeholder="500.00"
-                inputMode="decimal"
-                className="w-full rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:bg-white focus:border-emerald-500 focus:outline-none"
+          <p
+            className={clsx(
+              "mt-2 text-2xl font-semibold font-mono num-display tracking-tight",
+              wallet?.negative ? "text-red-600" : wallet?.low ? "text-amber-700" : "text-slate-900"
+            )}
+          >
+            {wallet ? formatCentavos(wallet.balanceCentavos) : "…"}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            {wallet && wallet.blockedCount > 0
+              ? `${wallet.blockedCount} submission${wallet.blockedCount > 1 ? "s" : ""} held for funds`
+              : "Account funded"}
+          </p>
+        </div>
+
+        <div className="bg-white rounded-xl border border-slate-200/90 p-5 shadow-card">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium text-slate-500">Charge per Upload</p>
+            <CreditCard size={16} className="text-slate-400" />
+          </div>
+          <p className="mt-2 text-2xl font-semibold font-mono num-display tracking-tight text-slate-900">
+            {wallet ? formatCentavos(wallet.chargePerUploadCentavos) : "…"}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            {wallet
+              ? wallet.chargeOverrideCentavos === null
+                ? "Using platform default"
+                : "Center-specific override"
+              : "Loading rate…"}
+          </p>
+        </div>
+
+        <div className="bg-white rounded-xl border border-slate-200/90 p-5 shadow-card">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium text-slate-500">Active Lanes Today</p>
+            <Key size={16} className="text-slate-400" />
+          </div>
+          <p className="mt-2 text-2xl font-semibold num-display tracking-tight text-slate-900">
+            {activeLaneCount} <span className="text-sm font-normal text-slate-400">of {lanes.length}</span>
+          </p>
+          <div className="mt-2 space-y-1">
+            <div className="flex items-center justify-between text-[11px] text-slate-500 num-display">
+              <span>Daily quota</span>
+              <span>{totalUsedToday} / {totalLimitToday}</span>
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+              <div
+                style={{ width: `${quotaPct}%` }}
+                className="h-full rounded-full bg-[#0F766E] transition-all duration-300"
               />
             </div>
-            <div className="sm:col-span-5">
-              <label className="block text-xs font-extrabold uppercase tracking-wider text-slate-600 mb-1">
-                Payment reference
-              </label>
-              <input
-                value={reference}
-                onChange={(e) => setReference(e.target.value)}
-                placeholder="GCash ref 12345"
-                className="w-full rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:bg-white focus:border-emerald-500 focus:outline-none"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={submit}
-              disabled={topUp.isPending}
-              className="sm:col-span-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-5 py-2.5 text-white text-sm font-extrabold shadow-sm disabled:opacity-50 transition-all cursor-pointer"
-            >
-              {topUp.isPending ? "Recording…" : "Top up"}
-            </button>
           </div>
-          {error && <p className="text-xs font-bold text-red-600">{error}</p>}
-        </div>
-      )}
-
-      {profile?.mode === "POSTPAID" && (
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-card overflow-hidden">
-          <h2 className="font-black text-sm text-slate-800 px-5 py-3.5 border-b border-slate-100 bg-slate-50/60">
-            Current uninvoiced usage
-          </h2>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm min-w-[520px]">
-              <tbody className="divide-y divide-slate-100">
-                {unbilledUsage.map((usage) => (
-                  <tr key={usage.id} className="hover:bg-slate-50/80">
-                    <td className="px-5 py-3 font-mono text-xs font-bold text-slate-900">{usage.test_id}</td>
-                    <td className="px-4 py-3 font-mono text-xs text-slate-600">{usage.cec_number ?? "—"}</td>
-                    <td className="px-4 py-3 text-xs text-slate-500">{formatDateTime(usage.accepted_at)}</td>
-                    <td className="px-5 py-3 text-right font-mono font-bold text-slate-800 num-display">
-                      {formatCentavos(usage.amount_centavos)}
-                    </td>
-                  </tr>
-                ))}
-                {unbilledUsage.length === 0 && (
-                  <tr>
-                    <td className="px-5 py-8 text-center text-slate-400 text-xs font-semibold">
-                      No uninvoiced accepted CECs.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {profile?.mode === "POSTPAID" && (
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-card overflow-hidden">
-          <h2 className="font-black text-sm text-slate-800 px-5 py-3.5 border-b border-slate-100 bg-slate-50/60 flex items-center gap-2">
-            <Receipt size={16} weight="fill" className="text-emerald-600" />
-            <span>Postpaid statements</span>
-          </h2>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm min-w-[520px]">
-              <tbody className="divide-y divide-slate-100">
-                {invoices.map((invoice) => (
-                  <tr key={invoice.id} className="hover:bg-slate-50/80">
-                    <td className="px-5 py-3 font-bold">
-                      <Link className="text-emerald-700 hover:underline font-mono" to={`/centers/${tenantId}/invoices/${invoice.id}`}>
-                        {invoice.invoice_number}
-                      </Link>
-                    </td>
-                    <td className="px-4 py-3 text-xs font-bold text-slate-700">{invoice.status}</td>
-                    <td className="px-4 py-3 text-xs text-slate-500">{formatDateTime(invoice.due_at)}</td>
-                    <td className="px-5 py-3 text-right font-mono font-bold text-slate-900 num-display">
-                      {formatCentavos(invoice.total_centavos)}
-                    </td>
-                  </tr>
-                ))}
-                {invoices.length === 0 && (
-                  <tr>
-                    <td className="px-5 py-10 text-center text-slate-400 text-xs font-semibold">
-                      No finalized statements yet.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* Ledger */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-card overflow-hidden">
-        <h2 className="font-black text-sm text-slate-800 px-5 py-3.5 border-b border-slate-100 bg-slate-50/60">
-          Transaction history
-        </h2>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm min-w-[620px]">
-            <thead className="bg-slate-50/90 border-b border-slate-200/80 text-[11px] text-slate-500 uppercase tracking-wider">
-              <tr>
-                {["Type", "Detail", "Amount", "Balance", "When"].map((h) => (
-                  <th key={h} className="px-5 py-3 text-left font-extrabold">
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {ledger.map((l) => (
-                <tr key={l.id} className="hover:bg-slate-50/90 transition-colors">
-                  <td className={clsx("px-5 py-3 font-extrabold text-xs", TYPE_STYLES[l.entry_type])}>
-                    {l.entry_type}
-                  </td>
-                  <td className="px-5 py-3 text-xs text-slate-600">
-                    <span className="font-semibold text-slate-700">{l.note ?? "—"}</span>
-                    {l.created_by && <span className="block text-slate-400">{l.created_by}</span>}
-                    {l.provider && <span className="block text-slate-400">{l.provider} · {l.external_reference}</span>}
-                  </td>
-                  <td className={clsx("px-5 py-3 font-mono font-black num-display whitespace-nowrap", TYPE_STYLES[l.entry_type])}>
-                    {l.amount_centavos > 0 ? "+" : ""}
-                    {formatCentavos(l.amount_centavos)}
-                  </td>
-                  <td className="px-5 py-3 font-mono font-semibold text-slate-600 num-display whitespace-nowrap">
-                    {formatCentavos(l.balance_after)}
-                  </td>
-                  <td className="px-5 py-3 text-xs text-slate-500 whitespace-nowrap">
-                    {formatDateTime(l.created_at)}
-                  </td>
-                </tr>
-              ))}
-              {ledger.length === 0 && (
-                <tr>
-                  <td colSpan={5} className="px-5 py-10 text-center text-slate-400 text-xs font-semibold">
-                    No transactions yet.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
         </div>
       </div>
+
+      {wallet && !wallet.balanceMatches && (
+        <div className="text-xs font-medium text-red-800 bg-red-50 border border-red-200 rounded-xl p-3.5">
+          Ledger disagrees with the cached balance ({formatCentavos(wallet.derivedBalanceCentavos)} derived). The ledger is authoritative.
+        </div>
+      )}
+
+      {/* Horizontal Underline Tabs */}
+      <div className="border-b border-slate-200 flex items-center gap-1 overflow-x-auto">
+        {TABS.map((tab) => {
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={clsx(
+                "relative px-4 py-2.5 text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer",
+                isActive ? "text-[#0F766E]" : "text-slate-500 hover:text-slate-900"
+              )}
+            >
+              <span>{tab.label}</span>
+              {isActive && (
+                <motion.span
+                  layoutId="center-detail-tab-underline"
+                  className="absolute left-0 right-0 bottom-0 h-[2px] bg-[#0F766E] rounded-full"
+                  transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                />
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Tab: LTMS & Contact */}
+      {activeTab === "ltms" && (
+        <div className="page-enter">
+          <CenterOnboardingPanel tenantId={tenantId} />
+        </div>
+      )}
+
+      {/* Tab: Lanes & Keys */}
+      {activeTab === "lanes" && (
+        <div className="page-enter">
+          <LaneManagement
+            tenantId={tenantId}
+            centerSlug={currentCenter?.slug ?? tenantId}
+            lanes={lanes}
+            loading={lanesLoading}
+            error={lanesError}
+          />
+        </div>
+      )}
+
+      {/* Tab: Billing & Invoices */}
+      {activeTab === "billing" && (
+        <div className="page-enter space-y-5">
+          {/* Billing plan */}
+          <div className="bg-white rounded-xl border border-slate-200/90 shadow-card p-5 space-y-4">
+            <div>
+              <h3 className="font-semibold text-sm text-slate-900">Billing Plan</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Prepaid uses the wallet and QR reloads. Postpaid accrues accepted CECs into semi-monthly statements.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="text-xs font-medium text-slate-600">
+                Plan
+                <select
+                  value={billingMode}
+                  onChange={(e) => setBillingMode(e.target.value as "PREPAID" | "POSTPAID")}
+                  className="block mt-1 h-9 border border-slate-200 bg-[#FBFBFA] rounded-lg px-3 text-xs font-medium text-slate-800 focus:bg-white focus:border-[#0F766E] outline-none"
+                >
+                  <option value="PREPAID">Prepaid</option>
+                  <option value="POSTPAID">Postpaid</option>
+                </select>
+              </label>
+              <label className="text-xs font-medium text-slate-600">
+                Payment terms (days)
+                <input
+                  value={paymentTermsDays}
+                  onChange={(e) => setPaymentTermsDays(e.target.value)}
+                  type="number"
+                  min="0"
+                  max="365"
+                  className="block mt-1 h-9 border border-slate-200 bg-[#FBFBFA] rounded-lg px-3 text-xs font-mono text-slate-900 w-32 focus:bg-white focus:border-[#0F766E] outline-none"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => updateBilling.mutate()}
+                disabled={updateBilling.isPending || !profile}
+                className="h-9 rounded-lg bg-[#0F766E] hover:bg-[#115E59] active:scale-[0.98] px-4 text-white text-xs font-medium shadow-sm disabled:opacity-50 transition-all cursor-pointer"
+              >
+                {updateBilling.isPending ? "Saving…" : "Save Plan"}
+              </button>
+            </div>
+            {billingError && <p className="text-xs font-medium text-red-600">{billingError}</p>}
+          </div>
+
+          {profile?.mode === "POSTPAID" && (
+            <div className="bg-white rounded-xl border border-slate-200/90 shadow-card overflow-hidden">
+              <h3 className="font-semibold text-sm text-slate-900 px-5 py-3.5 border-b border-slate-100">
+                Current Uninvoiced Usage
+              </h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-[13px] min-w-[520px]">
+                  <tbody className="divide-y divide-slate-100">
+                    {unbilledUsage.map((usage) => (
+                      <tr key={usage.id} className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3 font-mono text-xs font-medium text-slate-900">{usage.test_id}</td>
+                        <td className="px-4 py-3 font-mono text-xs text-slate-600">{usage.cec_number ?? "—"}</td>
+                        <td className="px-4 py-3 text-xs text-slate-500">{formatDateTime(usage.accepted_at)}</td>
+                        <td className="px-5 py-3 text-right font-mono font-medium text-slate-800 num-display">
+                          {formatCentavos(usage.amount_centavos)}
+                        </td>
+                      </tr>
+                    ))}
+                    {unbilledUsage.length === 0 && (
+                      <tr>
+                        <td className="px-5 py-8 text-center text-slate-400 text-xs">
+                          No uninvoiced accepted CECs.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {profile?.mode === "POSTPAID" && (
+            <div className="bg-white rounded-xl border border-slate-200/90 shadow-card overflow-hidden">
+              <h3 className="font-semibold text-sm text-slate-900 px-5 py-3.5 border-b border-slate-100 flex items-center gap-2">
+                <Receipt size={15} className="text-[#0F766E]" />
+                <span>Postpaid Statements</span>
+              </h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-[13px] min-w-[520px]">
+                  <tbody className="divide-y divide-slate-100">
+                    {invoices.map((invoice) => (
+                      <tr key={invoice.id} className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3 font-medium">
+                          <Link className="text-[#0F766E] hover:underline font-mono" to={`/centers/${tenantId}/invoices/${invoice.id}`}>
+                            {invoice.invoice_number}
+                          </Link>
+                        </td>
+                        <td className="px-4 py-3 text-xs font-medium text-slate-700">{invoice.status}</td>
+                        <td className="px-4 py-3 text-xs text-slate-500">{formatDateTime(invoice.due_at)}</td>
+                        <td className="px-5 py-3 text-right font-mono font-semibold text-slate-900 num-display">
+                          {formatCentavos(invoice.total_centavos)}
+                        </td>
+                      </tr>
+                    ))}
+                    {invoices.length === 0 && (
+                      <tr>
+                        <td className="px-5 py-8 text-center text-slate-400 text-xs">
+                          No finalized statements yet.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tab: Overview & Wallet */}
+      {activeTab === "wallet" && (
+        <div id="wallet" className="page-enter space-y-5">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Top-up + CEC Price (5 cols) */}
+            <div className="lg:col-span-5 space-y-5">
+              {profile?.mode !== "POSTPAID" && (
+                <div className="bg-white rounded-xl border border-slate-200/90 shadow-card p-5 space-y-4">
+                  <div>
+                    <h3 className="font-semibold text-sm text-slate-900">Record a Top-Up</h3>
+                    <p className="mt-1 text-xs text-slate-500 leading-relaxed">
+                      Credits are immutable ledger entries. Held submissions release automatically oldest-first.
+                    </p>
+                  </div>
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        Amount (₱)
+                      </label>
+                      <input
+                        value={amount}
+                        onChange={(e) => setAmount(e.target.value)}
+                        placeholder="500.00"
+                        inputMode="decimal"
+                        className="w-full h-9 rounded-lg border border-slate-200 bg-[#FBFBFA] px-3 text-sm font-mono text-slate-900 focus:bg-white focus:border-[#0F766E] outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">
+                        Payment Reference
+                      </label>
+                      <input
+                        value={reference}
+                        onChange={(e) => setReference(e.target.value)}
+                        placeholder="GCash ref 12345"
+                        className="w-full h-9 rounded-lg border border-slate-200 bg-[#FBFBFA] px-3 text-sm text-slate-900 focus:bg-white focus:border-[#0F766E] outline-none"
+                      />
+                    </div>
+                    {error && <p className="text-xs font-medium text-red-600">{error}</p>}
+                    <button
+                      type="button"
+                      onClick={submit}
+                      disabled={topUp.isPending}
+                      className="w-full h-9 rounded-lg bg-[#0F766E] hover:bg-[#115E59] active:scale-[0.98] text-white text-xs font-medium shadow-sm disabled:opacity-50 transition-all cursor-pointer"
+                    >
+                      {topUp.isPending ? "Recording…" : "Top Up Wallet"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="bg-white rounded-xl border border-slate-200/90 shadow-card p-5 space-y-4">
+                <div>
+                  <h3 className="font-semibold text-sm text-slate-900">CEC Upload Price</h3>
+                  <p className="mt-1 text-xs text-slate-500 leading-relaxed">
+                    Platform default is {wallet ? formatCentavos(wallet.defaultChargePerUploadCentavos) : "…"} per accepted CEC.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={useDefaultCharge}
+                    onChange={(event) => {
+                      setUseDefaultCharge(event.target.checked);
+                      setChargeError(null);
+                    }}
+                    className="rounded border-slate-300 text-[#0F766E] focus:ring-[#0F766E]"
+                  />
+                  Use platform default
+                </label>
+                <div className="flex flex-wrap items-end gap-2.5">
+                  <div className="flex-1 min-w-[140px]">
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Center price per CEC (₱)
+                    </label>
+                    <input
+                      value={chargeAmount}
+                      onChange={(event) => setChargeAmount(event.target.value)}
+                      disabled={useDefaultCharge}
+                      placeholder={wallet ? String(wallet.defaultChargePerUploadCentavos / 100) : "80.00"}
+                      inputMode="decimal"
+                      className="w-full h-9 rounded-lg border border-slate-200 bg-[#FBFBFA] px-3 text-sm font-mono text-slate-900 disabled:bg-slate-100 disabled:text-slate-400 focus:bg-white focus:border-[#0F766E] outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={saveCharge}
+                    disabled={updateCharge.isPending || !wallet}
+                    className="h-9 rounded-lg bg-slate-900 hover:bg-slate-800 active:scale-[0.98] px-4 text-white text-xs font-medium disabled:opacity-50 transition-all cursor-pointer"
+                  >
+                    {updateCharge.isPending ? "Saving…" : "Save Price"}
+                  </button>
+                </div>
+                {chargeError && <p className="text-xs font-medium text-red-600">{chargeError}</p>}
+              </div>
+            </div>
+
+            {/* Transaction Ledger (7 cols) */}
+            <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200/90 shadow-card overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+                <h3 className="font-semibold text-sm text-slate-900">Recent Ledger Entries</h3>
+                <span className="text-xs text-slate-400 num-display">{ledger.length} entries</span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-[13px] min-w-[540px]">
+                  <thead className="bg-slate-50/60 border-b border-slate-100 text-[11px] text-slate-500 uppercase tracking-wider">
+                    <tr>
+                      {["Type", "Detail", "Amount", "Balance", "When"].map((h) => (
+                        <th key={h} className="px-4 py-2.5 text-left font-medium">
+                          {h}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {ledger.map((l) => (
+                      <tr key={l.id} className="hover:bg-slate-50/70 transition-colors">
+                        <td className={clsx("px-4 py-3 font-medium text-xs", TYPE_STYLES[l.entry_type])}>
+                          {l.entry_type}
+                        </td>
+                        <td className="px-4 py-3 text-xs text-slate-600">
+                          <span className="font-medium text-slate-800">{l.note ?? "—"}</span>
+                          {l.created_by && <span className="block text-slate-400">{l.created_by}</span>}
+                          {l.provider && <span className="block text-slate-400">{l.provider} · {l.external_reference}</span>}
+                        </td>
+                        <td className={clsx("px-4 py-3 font-mono font-semibold num-display whitespace-nowrap", TYPE_STYLES[l.entry_type])}>
+                          {l.amount_centavos > 0 ? "+" : ""}
+                          {formatCentavos(l.amount_centavos)}
+                        </td>
+                        <td className="px-4 py-3 font-mono text-slate-600 num-display whitespace-nowrap">
+                          {formatCentavos(l.balance_after)}
+                        </td>
+                        <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">
+                          {formatDateTime(l.created_at)}
+                        </td>
+                      </tr>
+                    ))}
+                    {ledger.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="px-4 py-10 text-center text-slate-400 text-xs">
+                          No transactions yet.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1046,12 +1151,12 @@ function CredentialDialog({
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  return (
+  return createPortal(
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/30 backdrop-blur-[2px] p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="credential-title"
@@ -1060,50 +1165,51 @@ function CredentialDialog({
         initial={{ opacity: 0, scale: 0.96, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 10 }}
-        className="w-full max-w-xl rounded-2xl bg-white border border-slate-200 p-6 shadow-2xl space-y-4"
+        className="w-full max-w-xl rounded-2xl bg-white border border-[#E6E8E7] p-6 shadow-card-lg space-y-4"
       >
         <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-600 flex-shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-[#EAF6F1] flex items-center justify-center text-[#0F766E] flex-shrink-0">
             <Key size={20} weight="fill" />
           </div>
           <div>
-            <h2 id="credential-title" className="font-black text-base text-slate-900 font-mono">
+            <h2 id="credential-title" className="font-semibold text-base text-[#111827] font-mono">
               {credential.centerSlug} · Lane {credential.laneNumber}
             </h2>
-            <p className="mt-1 text-xs sm:text-sm font-semibold text-amber-800">
+            <p className="mt-1 text-xs sm:text-sm text-[#B45309]">
               Download the commissioning file or copy the one-time key before closing.
             </p>
           </div>
         </div>
-        <code className="block break-all rounded-xl bg-slate-950 text-emerald-300 p-3.5 text-xs sm:text-sm font-mono select-all border border-slate-800">
+        <code className="block break-all rounded-xl bg-[#F9FAF9] text-[#111827] p-3.5 text-xs sm:text-sm font-mono select-all border border-[#E6E8E7]">
           {credential.rawKey}
         </code>
-        <div className="flex flex-wrap justify-end gap-2.5 pt-1">
+        <div className="flex flex-wrap justify-end gap-2 pt-1">
           <button
             type="button"
             onClick={download}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 px-4 py-2.5 text-sm font-extrabold text-white shadow-sm transition-all cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] active:scale-[0.98] px-4 py-2 text-xs font-medium text-white shadow-sm transition-all cursor-pointer"
           >
-            <DownloadSimple size={16} weight="bold" />
+            <DownloadSimple size={15} />
             <span>Download commissioning file</span>
           </button>
           <button
             type="button"
             onClick={copy}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 px-4 py-2.5 text-sm font-extrabold text-white shadow-sm transition-all cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 active:scale-[0.98] px-4 py-2 text-xs font-medium text-white shadow-sm transition-all cursor-pointer"
           >
-            {copied ? <Check size={16} weight="bold" /> : <Copy size={16} weight="bold" />}
+            {copied ? <Check size={15} /> : <Copy size={15} />}
             <span>{copied ? "Copied" : "Copy key"}</span>
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+            className="rounded-lg border border-[#E6E8E7] bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-[#F9FAF9] transition-colors cursor-pointer"
           >
             I saved it
           </button>
         </div>
       </motion.div>
-    </motion.div>
+    </motion.div>,
+    document.body
   );
 }

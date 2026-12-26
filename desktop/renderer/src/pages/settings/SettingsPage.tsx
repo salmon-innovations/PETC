@@ -193,7 +193,7 @@ function HardwareUnlockSection() {
   const [unlockKey, setUnlockKey] = useState("");
   const [importing, setImporting] = useState(false);
   const unlock = useMutation({
-    mutationFn: () => sidecarClient.unlockHardware(unlockKey),
+    mutationFn: (key: string) => sidecarClient.unlockHardware(key),
     onSuccess: async () => { setUnlockKey(""); await queryClient.invalidateQueries({ queryKey: ["sidecar-status"] }); triggerAlert.success("Hardware lock removed", "This workstation is approved for this lane."); },
     onError: (error) => triggerAlert.error("Unlock failed", sidecarErrorMessage(error)),
   });
@@ -206,12 +206,12 @@ function HardwareUnlockSection() {
         return;
       }
       setUnlockKey(result.unlockKey);
-      triggerAlert.success("Unlock key imported", result.expiresAt ? `The portal key expires ${new Date(result.expiresAt).toLocaleString()}.` : "The portal key is ready to use.");
+      unlock.mutate(result.unlockKey);
     } finally {
       setImporting(false);
     }
   };
-  return <section className="rounded-2xl border border-orange-200 bg-orange-50 p-5 space-y-3"><div><h2 className="font-bold text-slate-900">Hardware lock recovery</h2><p className="text-sm text-slate-600">Import the one-time key file downloaded from the PETC portal, or paste the key. The file is read once and is never saved by DIGIFLASH.</p></div><div className="flex flex-wrap gap-2"><input type="password" autoComplete="one-time-code" value={unlockKey} onChange={(event) => setUnlockKey(event.target.value)} placeholder="Hardware unlock key" className="min-w-64 flex-1 rounded-xl border border-orange-200 bg-white px-3 py-2 text-sm" /><button type="button" disabled={importing || unlock.isPending} onClick={() => void importKey()} className="inline-flex items-center gap-1.5 rounded-xl border border-orange-300 bg-white px-4 py-2 text-sm font-bold text-orange-800 disabled:opacity-50"><FileArrowUp size={16} weight="bold" />{importing ? "Importing…" : "Import key file (USB)"}</button><button type="button" disabled={!unlockKey || unlock.isPending} onClick={() => unlock.mutate()} className="rounded-xl bg-orange-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{unlock.isPending ? "Unlocking…" : "Unlock workstation"}</button></div></section>;
+  return <section className="rounded-2xl border border-orange-200 bg-orange-50 p-5 space-y-3"><div><h2 className="font-bold text-slate-900">Hardware lock recovery</h2><p className="text-sm text-slate-600">Import the one-time key file downloaded from the PETC portal to unlock this workstation immediately, or paste the key. The file is read once and is never saved by DIGIFLASH.</p></div><div className="flex flex-wrap gap-2"><input type="password" autoComplete="one-time-code" value={unlockKey} onChange={(event) => setUnlockKey(event.target.value)} placeholder="Hardware unlock key" className="min-w-64 flex-1 rounded-xl border border-orange-200 bg-white px-3 py-2 text-sm" /><button type="button" disabled={importing || unlock.isPending} onClick={() => void importKey()} className="inline-flex items-center gap-1.5 rounded-xl border border-orange-300 bg-white px-4 py-2 text-sm font-bold text-orange-800 disabled:opacity-50"><FileArrowUp size={16} weight="bold" />{importing || unlock.isPending ? "Unlocking…" : "Import and unlock key file (USB)"}</button><button type="button" disabled={!unlockKey || unlock.isPending} onClick={() => unlock.mutate(unlockKey)} className="rounded-xl bg-orange-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{unlock.isPending ? "Unlocking…" : "Unlock workstation"}</button></div></section>;
 }
 
 function WorkstationPowerSection() {

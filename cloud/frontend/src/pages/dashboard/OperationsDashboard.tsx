@@ -4,18 +4,14 @@ import clsx from "clsx";
 import { motion } from "framer-motion";
 import {
   CloudArrowUp,
-  CheckCircle,
-  PauseCircle,
   Wallet,
   Receipt,
-  ClockCountdown,
   WarningCircle,
-  QrCode,
   Warning,
-  Buildings,
-  ArrowUpRight,
-  Pulse,
-  Sparkle,
+  ArrowRight,
+  ClockCountdown,
+  QrCode,
+  Info,
 } from "@phosphor-icons/react";
 import { api } from "../../api/webClient";
 import { formatCentavos, formatDateTime } from "../../utils/money";
@@ -57,82 +53,72 @@ interface Summary {
   failedPaymentWebhooks: number;
 }
 
-const STATE_STYLES: Record<string, string> = {
-  ACCEPTED: "bg-emerald-50 text-emerald-800 border-emerald-200/90",
-  PASSED: "bg-emerald-50 text-emerald-800 border-emerald-200/90",
-  PENDING: "bg-sky-50 text-sky-800 border-sky-200/90",
-  IN_FLIGHT: "bg-sky-50 text-sky-800 border-sky-200/90",
-  RECONCILING: "bg-purple-50 text-purple-800 border-purple-200/90",
-  DEFERRED: "bg-amber-50 text-amber-800 border-amber-200/90",
-  BLOCKED: "bg-amber-50 text-amber-800 border-amber-200/90",
-  REJECTED: "bg-red-50 text-red-800 border-red-200/90",
-  FAILED_EVALUATION: "bg-red-50 text-red-800 border-red-200/90",
-  ACTION_REQUIRED: "bg-red-50 text-red-800 border-red-200/90",
-  AUTH_BLOCKED: "bg-red-100 text-red-900 border-red-300",
-  DEAD: "bg-slate-100 text-slate-700 border-slate-300",
+const STATE_META: Record<string, { pill: string; dot: string; bar: string }> = {
+  ACCEPTED:          { pill: "bg-emerald-50 text-emerald-800 border-emerald-200/80", dot: "bg-emerald-500", bar: "bg-emerald-500" },
+  PASSED:            { pill: "bg-emerald-50 text-emerald-800 border-emerald-200/80", dot: "bg-emerald-500", bar: "bg-emerald-500" },
+  PENDING:           { pill: "bg-sky-50 text-sky-800 border-sky-200/80",             dot: "bg-sky-500",     bar: "bg-sky-500" },
+  IN_FLIGHT:         { pill: "bg-sky-50 text-sky-800 border-sky-200/80",             dot: "bg-sky-500",     bar: "bg-sky-500" },
+  RECONCILING:       { pill: "bg-violet-50 text-violet-800 border-violet-200/80",    dot: "bg-violet-500",  bar: "bg-violet-500" },
+  DEFERRED:          { pill: "bg-amber-50 text-amber-800 border-amber-200/80",       dot: "bg-amber-500",   bar: "bg-amber-400" },
+  BLOCKED:           { pill: "bg-amber-50 text-amber-800 border-amber-200/80",       dot: "bg-amber-500",   bar: "bg-amber-500" },
+  REJECTED:          { pill: "bg-red-50 text-red-800 border-red-200/80",             dot: "bg-red-500",     bar: "bg-red-500" },
+  FAILED_EVALUATION: { pill: "bg-red-50 text-red-800 border-red-200/80",             dot: "bg-red-500",     bar: "bg-red-500" },
+  ACTION_REQUIRED:   { pill: "bg-red-50 text-red-800 border-red-200/80",             dot: "bg-red-500",     bar: "bg-red-500" },
+  AUTH_BLOCKED:      { pill: "bg-red-50 text-red-900 border-red-200",                dot: "bg-red-600",     bar: "bg-red-600" },
+  DEAD:              { pill: "bg-slate-100 text-slate-700 border-slate-200",         dot: "bg-slate-400",   bar: "bg-slate-400" },
 };
 
-function Stat({
+function KpiCard({
   label,
   value,
-  tone,
+  subtext,
+  tone = "neutral",
   Icon,
   delay = 0,
 }: {
   label: string;
   value: string;
-  tone?: "warn" | "bad" | "good";
+  subtext: string;
+  tone?: "neutral" | "warn" | "bad" | "good";
   Icon: typeof CloudArrowUp;
   delay?: number;
 }) {
   return (
     <motion.div
-      initial={{ opacity: 0, y: 12 }}
+      initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.28, delay }}
-      whileHover={{ y: -3 }}
-      className={clsx(
-        "group bg-white rounded-2xl border p-4 sm:p-5 shadow-card hover:shadow-card-lg transition-all",
-        tone === "bad"
-          ? "border-red-200/90 hover:border-red-300"
-          : tone === "warn"
-            ? "border-amber-200/90 hover:border-amber-300"
-            : "border-slate-200/90 hover:border-emerald-300/80"
-      )}
+      whileHover={{ y: -2 }}
+      transition={{ duration: 0.22, delay, ease: [0.16, 1, 0.3, 1] }}
+      className="bg-white rounded-2xl border border-[#E6E8E7] p-5 shadow-card hover:shadow-card-hover transition-shadow"
     >
-      <div className="flex items-start justify-between gap-2">
-        <p className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider leading-tight">
-          {label}
-        </p>
-        <div
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-medium text-slate-500">{label}</p>
+        <Icon
+          size={17}
           className={clsx(
-            "w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 border transition-colors",
             tone === "bad"
-              ? "bg-red-50 border-red-200 text-red-600"
+              ? "text-red-500"
               : tone === "warn"
-                ? "bg-amber-50 border-amber-200 text-amber-600"
+                ? "text-amber-500"
                 : tone === "good"
-                  ? "bg-emerald-50 border-emerald-200 text-emerald-600"
-                  : "bg-slate-50 border-slate-200 text-slate-600 group-hover:bg-emerald-50 group-hover:border-emerald-200 group-hover:text-emerald-600"
+                  ? "text-[#0F766E]"
+                  : "text-slate-400"
           )}
-        >
-          <Icon size={18} weight="fill" />
-        </div>
+        />
       </div>
       <p
         className={clsx(
-          "mt-3 text-xl sm:text-2xl font-black num-display tracking-tight truncate",
+          "mt-2.5 text-2xl font-semibold num-display tracking-tight truncate",
           tone === "bad"
             ? "text-red-600"
             : tone === "warn"
-              ? "text-amber-600"
-              : tone === "good"
-                ? "text-emerald-700"
-                : "text-slate-900"
+              ? "text-amber-700"
+              : "text-slate-900"
         )}
       >
         {value}
       </p>
+      <p className="mt-1.5 text-xs text-slate-500 truncate">{subtext}</p>
     </motion.div>
   );
 }
@@ -148,9 +134,9 @@ export default function OperationsDashboard() {
     return (
       <div className="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {Array.from({ length: 8 }).map((_, i) => (
-            <div key={i} className="h-28 rounded-2xl bg-white border border-slate-200/80 p-5 overflow-hidden relative">
-              <div className="h-3 w-24 bg-slate-200 rounded mb-4" />
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="h-28 rounded-xl bg-white border border-slate-200/80 p-5 overflow-hidden relative">
+              <div className="h-3 w-24 bg-slate-200/70 rounded mb-4" />
               <div className="h-7 w-32 bg-slate-200/80 rounded" />
               <div className="absolute inset-0 shimmer-bg pointer-events-none" />
             </div>
@@ -161,252 +147,309 @@ export default function OperationsDashboard() {
   }
 
   const blocked = data.submissionStates.BLOCKED ?? 0;
+  const deferred = data.submissionStates.DEFERRED ?? 0;
+  const queueAttention = blocked + deferred;
+  const acceptanceRate =
+    data.submissionsToday > 0
+      ? `${((data.acceptedToday / data.submissionsToday) * 100).toFixed(1)}% accepted`
+      : "No uploads yet today";
   const stranded = data.centersNeedingAttention.filter((c) => c.belowDebtFloor);
+  const stateEntries = Object.entries(data.submissionStates).sort((a, b) => b[1] - a[1]);
+  const totalStateCount = stateEntries.reduce((sum, [, count]) => sum + count, 0);
 
   return (
-    <div className="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
-      {/* Top Status Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="max-w-7xl mx-auto px-5 sm:px-8 py-7 space-y-6">
+      {/* Page Intro */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">Operations</h1>
-          <p className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">
-            Live telemetry refreshes automatically every 15 seconds
+          <h1 className="text-[26px] font-semibold text-[#111827] tracking-tight leading-tight">
+            Operations Overview
+          </h1>
+          <p className="text-sm text-[#6B7280] mt-1">
+            Live filing queue, prepaid wallet float, and postpaid receivables · auto-refreshes every 15s
           </p>
         </div>
-        <div className="inline-flex items-center gap-2 rounded-xl bg-white border border-slate-200/90 px-3.5 py-2 text-xs font-bold text-slate-700 shadow-card">
-          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-          <Pulse size={15} weight="bold" className="text-emerald-600" />
-          <span>Live Feed Active</span>
+        <div className="flex items-center gap-2 text-xs text-[#6B7280]">
+          <span className="inline-flex items-center gap-1.5 rounded-xl bg-white border border-[#E6E8E7] px-3.5 py-2 shadow-card">
+            <ClockCountdown size={14} className="text-slate-400" />
+            <span>Uninvoiced:</span>
+            <strong className="font-semibold text-[#111827] num-display">
+              {formatCentavos(data.uninvoicedPostpaidCentavos)}
+            </strong>
+          </span>
+          <span className="inline-flex items-center gap-1.5 rounded-xl bg-white border border-[#E6E8E7] px-3.5 py-2 shadow-card">
+            <QrCode size={14} className="text-slate-400" />
+            <span>Pending QR:</span>
+            <strong className="font-semibold text-[#111827] num-display">
+              {data.pendingPayMongoTopups}
+            </strong>
+          </span>
         </div>
       </div>
 
-      {/* Debt Floor Critical Alert */}
+      {/* Critical Alerts */}
       {stranded.length > 0 && (
-        <motion.div
-          initial={{ opacity: 0, y: -8 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="rounded-2xl border-2 border-red-200 bg-red-50/90 p-4 sm:p-5 shadow-card"
-        >
+        <div className="rounded-xl border border-red-200 bg-red-50/80 p-4">
           <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-red-100 border border-red-200 flex items-center justify-center text-red-600 flex-shrink-0">
-              <Warning size={22} weight="fill" />
-            </div>
+            <Warning size={20} weight="fill" className="text-red-600 flex-shrink-0 mt-0.5" />
             <div className="min-w-0">
-              <p className="text-sm font-black text-red-900">
+              <p className="text-sm font-semibold text-red-900">
                 {stranded.length} center{stranded.length > 1 ? "s are" : " is"} past the debt floor
               </p>
               <p className="mt-1 text-xs text-red-800 leading-relaxed">
-                Held submissions for these centers will not be auto-released. Performed tests are not
-                reaching LTMS until the balance is restored.
+                Held submissions for these centers will not be auto-released until balance is restored.
               </p>
-              <ul className="mt-2.5 space-y-1">
+              <ul className="mt-2 space-y-1">
                 {stranded.map((c) => (
-                  <li key={c.tenant_id} className="text-xs font-semibold text-red-900 flex flex-wrap items-center gap-1.5">
-                    <Link to={`/centers/${c.tenant_id}`} className="underline font-black hover:text-red-700">
+                  <li key={c.tenant_id} className="text-xs text-red-900 flex flex-wrap items-center gap-1.5">
+                    <Link to={`/centers/${c.tenant_id}`} className="font-semibold underline hover:text-red-700">
                       {c.name}
                     </Link>
-                    <span>— {formatCentavos(c.balance_centavos)}, {c.blocked_count} held</span>
+                    <span>— {formatCentavos(c.balance_centavos)} ({c.blocked_count} held)</span>
                   </li>
                 ))}
               </ul>
             </div>
           </div>
-        </motion.div>
+        </div>
       )}
 
-      {/* Primary KPI Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Stat label="Uploads today" value={String(data.submissionsToday)} Icon={CloudArrowUp} delay={0.02} />
-        <Stat label="Accepted today" value={String(data.acceptedToday)} tone="good" Icon={CheckCircle} delay={0.05} />
-        <Stat
-          label="Held for funds"
-          value={String(blocked)}
-          tone={blocked > 0 ? "warn" : undefined}
-          Icon={PauseCircle}
-          delay={0.08}
-        />
-        <Stat label="Total float" value={formatCentavos(data.totalFloatCentavos)} Icon={Wallet} delay={0.11} />
-      </div>
-
-      {/* Billing & Receivables KPI Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Stat label="Open receivables" value={formatCentavos(data.openReceivablesCentavos)} Icon={Receipt} delay={0.14} />
-        <Stat label="Uninvoiced postpaid" value={formatCentavos(data.uninvoicedPostpaidCentavos)} Icon={ClockCountdown} delay={0.17} />
-        <Stat
-          label="Past due"
-          value={formatCentavos(data.pastDueReceivablesCentavos)}
-          tone={data.pastDueInvoiceCount > 0 ? "bad" : undefined}
-          Icon={WarningCircle}
-          delay={0.2}
-        />
-        <Stat
-          label="Pending QR payments"
-          value={String(data.pendingPayMongoTopups)}
-          tone={data.failedPaymentWebhooks > 0 ? "warn" : undefined}
-          Icon={QrCode}
-          delay={0.23}
-        />
-      </div>
-
       {data.failedPaymentWebhooks > 0 && (
-        <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-800 flex items-center gap-2.5 shadow-card">
-          <WarningCircle size={20} weight="fill" className="text-red-600 flex-shrink-0" />
+        <div className="rounded-xl border border-red-200 bg-red-50/80 px-4 py-3 text-sm font-medium text-red-800 flex items-center gap-2.5">
+          <WarningCircle size={18} weight="fill" className="text-red-600 flex-shrink-0" />
           <span>{data.failedPaymentWebhooks} PayMongo webhook event(s) require reconciliation.</span>
         </div>
       )}
 
       {data.graceReleasedCount > 0 && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 sm:p-5 shadow-card flex items-start gap-3">
-          <div className="w-9 h-9 rounded-xl bg-amber-100 border border-amber-200 flex items-center justify-center text-amber-700 flex-shrink-0">
-            <Sparkle size={18} weight="fill" />
-          </div>
+        <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-sm text-amber-900 flex items-start gap-2.5">
+          <Info size={18} weight="fill" className="text-amber-600 flex-shrink-0 mt-0.5" />
           <div>
-            <p className="text-sm font-black text-amber-900">
-              {data.graceReleasedCount} submission{data.graceReleasedCount > 1 ? "s" : ""} force-released on grace
-            </p>
-            <p className="mt-1 text-xs text-amber-800 leading-relaxed">
-              Filed to LTMS despite insufficient funds to keep the center compliant. The balance went
-              negative and is recovered on the next top-up.
-            </p>
+            <span className="font-semibold">
+              {data.graceReleasedCount} submission{data.graceReleasedCount > 1 ? "s" : ""} force-released on grace.
+            </span>{" "}
+            <span className="text-xs text-amber-800">
+              Filed to LTMS to preserve compliance; negative balances recover automatically on the next top-up.
+            </span>
           </div>
         </div>
       )}
 
-      {/* Submission states */}
-      <motion.div
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.3, delay: 0.25 }}
-        className="bg-white rounded-2xl border border-slate-200/90 shadow-card p-5"
-      >
-        <div className="flex items-center justify-between gap-2 mb-3.5">
-          <h2 className="font-black text-sm text-slate-800 tracking-tight">Submission states</h2>
-          <Link
-            to="/submissions"
-            className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:text-emerald-800"
-          >
-            <span>View queue</span>
-            <ArrowUpRight size={14} weight="bold" />
-          </Link>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {Object.entries(data.submissionStates).length === 0 && (
-            <span className="text-xs font-medium text-slate-400">No submissions yet.</span>
-          )}
-          {Object.entries(data.submissionStates).map(([state, count]) => (
-            <Link
-              key={state}
-              to={`/submissions?state=${state}`}
-              className={clsx(
-                "inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-extrabold hover:scale-[1.03] active:scale-[0.98] transition-transform",
-                STATE_STYLES[state] ?? "bg-slate-100 text-slate-700 border-slate-200"
-              )}
-            >
-              <span>{state}</span>
-              <span className="font-mono num-display opacity-80">· {count}</span>
-            </Link>
-          ))}
-        </div>
-      </motion.div>
+      {/* 4 High-Signal KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <KpiCard
+          label="Submissions Today"
+          value={data.submissionsToday.toLocaleString()}
+          subtext={`${data.acceptedToday.toLocaleString()} accepted · ${acceptanceRate}`}
+          tone="good"
+          Icon={CloudArrowUp}
+          delay={0}
+        />
+        <KpiCard
+          label="Total Wallet Float"
+          value={formatCentavos(data.totalFloatCentavos)}
+          subtext={`Debt floor ${formatCentavos(data.debtFloorCentavos)}`}
+          Icon={Wallet}
+          delay={0.03}
+        />
+        <KpiCard
+          label="Open Receivables"
+          value={formatCentavos(data.openReceivablesCentavos)}
+          subtext={
+            data.pastDueInvoiceCount > 0
+              ? `${formatCentavos(data.pastDueReceivablesCentavos)} past due (${data.pastDueInvoiceCount})`
+              : "No past-due statements"
+          }
+          tone={data.pastDueInvoiceCount > 0 ? "bad" : "neutral"}
+          Icon={Receipt}
+          delay={0.06}
+        />
+        <KpiCard
+          label="Queue Attention"
+          value={String(queueAttention)}
+          subtext={`${blocked} blocked for funds · ${deferred} deferred`}
+          tone={queueAttention > 0 ? "warn" : "neutral"}
+          Icon={WarningCircle}
+          delay={0.09}
+        />
+      </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Centers needing attention */}
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3, delay: 0.3 }}
-          className="bg-white rounded-2xl border border-slate-200/90 shadow-card overflow-hidden"
-        >
-          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/60">
-            <h2 className="font-black text-sm text-slate-800 flex items-center gap-2">
-              <Buildings size={16} weight="fill" className="text-amber-600" />
-              <span>Centers needing attention</span>
-            </h2>
-            <span className="text-xs font-bold text-slate-500">
-              {data.centersNeedingAttention.length} total
-            </span>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <tbody className="divide-y divide-slate-100">
-                {data.centersNeedingAttention.map((c) => (
-                  <tr key={c.tenant_id} className="hover:bg-slate-50/90 transition-colors">
-                    <td className="px-5 py-3.5">
-                      <Link
-                        to={`/centers/${c.tenant_id}`}
-                        className="font-bold text-slate-900 hover:text-emerald-700 transition-colors"
-                      >
-                        {c.name}
-                      </Link>
-                      {c.blocked_count > 0 && (
-                        <span className="ml-2 inline-flex items-center rounded-md bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-bold text-amber-800">
-                          {c.blocked_count} held
-                        </span>
-                      )}
-                    </td>
-                    <td
+      {/* Middle 8/4 Asymmetric Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Submission States (8 cols) */}
+        <div className="lg:col-span-7 xl:col-span-8 bg-white rounded-xl border border-slate-200/90 shadow-card p-5 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">Submission States</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Current distribution across the LTMS filing pipeline
+                </p>
+              </div>
+              <Link
+                to="/submissions"
+                className="inline-flex items-center gap-1 text-xs font-medium text-[#0F766E] hover:text-[#115E59]"
+              >
+                <span>Open queue</span>
+                <ArrowRight size={13} />
+              </Link>
+            </div>
+
+            {/* Segmented Proportion Bar */}
+            {totalStateCount > 0 && (
+              <div className="h-2.5 w-full rounded-full bg-slate-100 overflow-hidden flex gap-0.5 mb-5">
+                {stateEntries.map(([state, count]) => {
+                  const pct = (count / totalStateCount) * 100;
+                  const meta = STATE_META[state] ?? { bar: "bg-slate-400" };
+                  return (
+                    <div
+                      key={state}
+                      style={{ width: `${Math.max(pct, 1.5)}%` }}
+                      title={`${state}: ${count}`}
+                      className={clsx("h-full transition-all", meta.bar)}
+                    />
+                  );
+                })}
+              </div>
+            )}
+
+            {stateEntries.length === 0 ? (
+              <p className="py-8 text-center text-xs text-slate-400">No submissions recorded yet.</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {stateEntries.map(([state, count]) => {
+                  const meta = STATE_META[state] ?? {
+                    pill: "bg-slate-100 text-slate-700 border-slate-200",
+                    dot: "bg-slate-400",
+                  };
+                  return (
+                    <Link
+                      key={state}
+                      to={`/submissions?state=${state}`}
                       className={clsx(
-                        "px-5 py-3.5 text-right font-black font-mono num-display whitespace-nowrap",
-                        c.negative ? "text-red-600" : "text-amber-600"
+                        "inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium hover:opacity-90 active:scale-[0.98] transition-all",
+                        meta.pill
                       )}
                     >
-                      {formatCentavos(c.balance_centavos)}
-                    </td>
-                  </tr>
-                ))}
-                {data.centersNeedingAttention.length === 0 && (
-                  <tr>
-                    <td className="px-5 py-10 text-center text-slate-400 text-xs font-semibold">
-                      All centers funded.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+                      <span className={clsx("w-1.5 h-1.5 rounded-full", meta.dot)} />
+                      <span>{state.replace(/_/g, " ")}</span>
+                      <span className="font-mono num-display font-semibold">{count}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
           </div>
-        </motion.div>
+        </div>
 
-        {/* Recent top-ups */}
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3, delay: 0.34 }}
-          className="bg-white rounded-2xl border border-slate-200/90 shadow-card overflow-hidden"
-        >
-          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/60">
-            <h2 className="font-black text-sm text-slate-800 flex items-center gap-2">
-              <Wallet size={16} weight="fill" className="text-emerald-600" />
-              <span>Recent top-ups</span>
-            </h2>
-            <span className="text-xs font-bold text-slate-500">Latest credits</span>
+        {/* Centers Needing Attention (4 cols) */}
+        <div className="lg:col-span-5 xl:col-span-4 bg-white rounded-xl border border-slate-200/90 shadow-card overflow-hidden flex flex-col">
+          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-slate-900">Centers Needing Attention</h3>
+            <span className="text-xs font-medium text-slate-500 num-display">
+              {data.centersNeedingAttention.length}
+            </span>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <tbody className="divide-y divide-slate-100">
-                {data.recentTopUps.map((t, i) => (
-                  <tr key={i} className="hover:bg-slate-50/90 transition-colors">
-                    <td className="px-5 py-3.5">
-                      <div className="font-bold text-slate-900">{t.center_name}</div>
-                      <div className="text-xs text-slate-500 mt-0.5">
-                        {formatDateTime(t.created_at)} · {t.created_by}
-                      </div>
-                    </td>
-                    <td className="px-5 py-3.5 text-right font-black font-mono num-display text-emerald-700 whitespace-nowrap">
-                      +{formatCentavos(t.amount_centavos)}
-                    </td>
-                  </tr>
-                ))}
-                {data.recentTopUps.length === 0 && (
-                  <tr>
-                    <td className="px-5 py-10 text-center text-slate-400 text-xs font-semibold">
-                      No top-ups recorded.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+          <div className="divide-y divide-slate-100 flex-1">
+            {data.centersNeedingAttention.map((c) => (
+              <Link
+                key={c.tenant_id}
+                to={`/centers/${c.tenant_id}`}
+                className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/80 transition-colors group"
+              >
+                <div className="min-w-0">
+                  <p className="text-[13px] font-medium text-slate-900 group-hover:text-[#0F766E] truncate transition-colors">
+                    {c.name}
+                  </p>
+                  <div className="mt-1 flex items-center gap-1.5">
+                    {c.belowDebtFloor && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-red-50 border border-red-200/80 px-2 py-0.5 text-[11px] font-medium text-red-700">
+                        Below floor
+                      </span>
+                    )}
+                    {c.blocked_count > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200/80 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                        {c.blocked_count} held
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <span
+                  className={clsx(
+                    "text-[13px] font-semibold font-mono num-display whitespace-nowrap",
+                    c.negative ? "text-red-600" : "text-amber-700"
+                  )}
+                >
+                  {formatCentavos(c.balance_centavos)}
+                </span>
+              </Link>
+            ))}
+            {data.centersNeedingAttention.length === 0 && (
+              <p className="px-5 py-10 text-center text-xs text-slate-400">
+                All centers are funded and healthy.
+              </p>
+            )}
           </div>
-        </motion.div>
+        </div>
+      </div>
+
+      {/* Bottom Full-Width Table: Recent Wallet Top-Ups */}
+      <div className="bg-white rounded-xl border border-slate-200/90 shadow-card overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">Recent Wallet Top-Ups</h3>
+            <p className="text-xs text-slate-500 mt-0.5">Latest prepaid credits across all centers</p>
+          </div>
+          <Link
+            to="/centers"
+            className="inline-flex items-center gap-1 text-xs font-medium text-[#0F766E] hover:text-[#115E59]"
+          >
+            <span>All centers</span>
+            <ArrowRight size={13} />
+          </Link>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-slate-100 bg-slate-50/60 text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                <th className="px-5 py-3">Center</th>
+                <th className="px-5 py-3 text-right">Amount</th>
+                <th className="px-5 py-3 text-right">Balance After</th>
+                <th className="px-5 py-3">Recorded By</th>
+                <th className="px-5 py-3 text-right">Time</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-[13px]">
+              {data.recentTopUps.map((t, i) => (
+                <tr key={i} className="hover:bg-slate-50/70 transition-colors">
+                  <td className="px-5 py-3.5 font-medium text-slate-900">
+                    <Link to={`/centers/${t.tenant_id}`} className="hover:text-[#0F766E] transition-colors">
+                      {t.center_name}
+                    </Link>
+                    {t.note && <span className="block text-xs text-slate-400 font-normal mt-0.5">{t.note}</span>}
+                  </td>
+                  <td className="px-5 py-3.5 text-right font-mono num-display font-semibold text-emerald-700 whitespace-nowrap">
+                    +{formatCentavos(t.amount_centavos)}
+                  </td>
+                  <td className="px-5 py-3.5 text-right font-mono num-display text-slate-600 whitespace-nowrap">
+                    {formatCentavos(t.balance_after)}
+                  </td>
+                  <td className="px-5 py-3.5 text-slate-600">{t.created_by}</td>
+                  <td className="px-5 py-3.5 text-right text-xs text-slate-500 whitespace-nowrap">
+                    {formatDateTime(t.created_at)}
+                  </td>
+                </tr>
+              ))}
+              {data.recentTopUps.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="px-5 py-10 text-center text-xs text-slate-400">
+                    No top-ups recorded yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );
