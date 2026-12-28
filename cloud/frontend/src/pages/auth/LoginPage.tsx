@@ -23,12 +23,6 @@ const schema = z.object({
 });
 type FormValues = z.infer<typeof schema>;
 
-const PREVIEW_ROWS = [
-  { cec: "20260338800142", center: "Marilao ETC · Lane 2", status: "Accepted", tone: "good", amount: "₱25.00" },
-  { cec: "20260338800141", center: "Cubao Main · Lane 1",  status: "In Flight", tone: "info", amount: "₱25.00" },
-  { cec: "20260338800140", center: "Calamba ETC · Lane 3", status: "Accepted", tone: "good", amount: "₱25.00" },
-];
-
 export default function LoginPage() {
   const login = useAuthStore((s) => s.login);
   const navigate = useNavigate();
@@ -221,50 +215,9 @@ export default function LoginPage() {
           >
             <div className="px-5 py-3.5 border-b border-[#E6E8E7] bg-[#F9FAF9] flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-700">Recent LTMS Filings</span>
-              <span className="text-[11px] font-medium text-[#0F766E] bg-[#EAF6F1] px-2.5 py-0.5 rounded-full">
-                98.6% Accepted
-              </span>
             </div>
             <div className="divide-y divide-[#F0F2F1]">
-              {PREVIEW_ROWS.map((row, idx) => (
-                <motion.div
-                  key={row.cec}
-                  initial={{ opacity: 0, x: -6 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ duration: 0.24, delay: 0.16 + idx * 0.06 }}
-                  className={
-                    idx === 0
-                      ? "px-5 py-3.5 flex items-center justify-between gap-4 bg-[#EEF8F4]/80 border-l-[3px] border-l-[#0F766E]"
-                      : "px-5 py-3.5 flex items-center justify-between gap-4 border-l-[3px] border-l-transparent"
-                  }
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span
-                      className={
-                        row.tone === "good"
-                          ? "inline-flex items-center gap-1.5 rounded-full bg-[#E8F7F0] px-2.5 py-0.5 text-[11px] font-medium text-[#0F766E]"
-                          : "inline-flex items-center gap-1.5 rounded-full bg-[#EDF4FF] px-2.5 py-0.5 text-[11px] font-medium text-[#2563EB]"
-                      }
-                    >
-                      <span
-                        className={
-                          row.tone === "good"
-                            ? "w-1.5 h-1.5 rounded-full bg-[#10B981]"
-                            : "w-1.5 h-1.5 rounded-full bg-[#3B82F6]"
-                        }
-                      />
-                      {row.status}
-                    </span>
-                    <div className="min-w-0">
-                      <p className="font-mono text-xs font-medium text-[#111827] truncate">{row.cec}</p>
-                      <p className="text-[11px] text-[#6B7280] truncate">{row.center}</p>
-                    </div>
-                  </div>
-                  <span className="font-mono text-xs font-medium text-slate-700 num-display">
-                    {row.amount}
-                  </span>
-                </motion.div>
-              ))}
+              <p className="px-5 py-5 text-sm text-slate-500">Sign in to view recent LTMS filings.</p>
             </div>
           </motion.div>
         </motion.div>

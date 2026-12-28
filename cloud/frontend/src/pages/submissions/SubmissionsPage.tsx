@@ -194,28 +194,47 @@ function DetailPanelContent({ id, onClose }: { id: string; onClose: () => void }
               </div>
             </div>
 
-            {/* Clean 2-Column Metadata Grid (Exact match to Image 1) */}
-            <div className="pt-4 border-t border-[#F0F2F1] grid grid-cols-2 gap-x-5 gap-y-4 text-[13px]">
+            {/* Full 2-Column Metadata Grid (All backend & LTMS fields) */}
+            <div className="rounded-xl bg-[#F9FAF9] border border-[#E6E8E7] p-4 grid grid-cols-2 gap-x-5 gap-y-4 text-[13px]">
               <Field label="Center">{data.center_name}</Field>
               <Field label="Lane">{data.lane_number ? `Lane ${data.lane_number}` : "—"}</Field>
-              <Field label="LTMS Inbox ID">
-                <span className="font-mono text-xs">{data.ltms_inbox_id ?? "—"}</span>
-              </Field>
-              <Field label="Valid Until">{data.valid_until ?? "—"}</Field>
-              <Field label="Charge">
-                <span className="font-mono num-display">{formatCentavos(data.charge_snapshot_centavos)}</span>
-              </Field>
               <Field label="Test ID">
                 <span className="font-mono text-xs">{data.test_id}</span>
               </Field>
               <Field label="Certificate">
                 <span className="font-mono text-xs">{data.certificate_no ?? "—"}</span>
               </Field>
+              <Field label="CEC Number">
+                <span className="font-mono text-xs">{data.cec_number ?? "—"}</span>
+              </Field>
               <Field label="OR No.">
                 <span className="font-mono text-xs">{data.or_no ?? "—"}</span>
               </Field>
+              <Field label="Quoted Price">
+                <span className="font-mono num-display">{formatCentavos(data.charge_snapshot_centavos)}</span>
+              </Field>
+              <Field label="Price Quoted">{formatDateTime(data.price_snapshotted_at)}</Field>
+              <Field label="LTMS Inbox ID">
+                <span className="font-mono text-xs">{data.ltms_inbox_id ?? "—"}</span>
+              </Field>
+              <Field label="LTMS Ref No.">
+                <span className="font-mono text-xs">{data.ltms_ref_no ?? "—"}</span>
+              </Field>
               <Field label="Created">{formatDateTime(data.created_at)}</Field>
               <Field label="Accepted">{formatDateTime(data.accepted_at)}</Field>
+              <Field label="Valid From">{data.valid_from ?? "—"}</Field>
+              <Field label="Valid Until">{data.valid_until ?? "—"}</Field>
+              <Field label="LTMS Evaluation">{data.ltms_evaluation ?? "—"}</Field>
+              <Field label="LTMS Expiry">{data.ltms_expiry_date ?? "—"}</Field>
+              <Field label="LTMS Error Code">
+                <span className={clsx("font-mono text-xs", data.ltms_error_code !== null && data.ltms_error_code !== undefined && "text-[#C8322B] font-semibold")}>
+                  {data.ltms_error_code ?? "—"}
+                </span>
+              </Field>
+              <Field label="Last Attempt">{formatDateTime(data.last_attempt_at)}</Field>
+              {data.next_attempt_at && (
+                <Field label="Next Attempt">{formatDateTime(data.next_attempt_at)}</Field>
+              )}
             </div>
 
             {data.state === "BLOCKED" && (
